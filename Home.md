@@ -30,4 +30,10 @@ A comparação entre as alternativas e os critérios de decisão estão em [[Pip
 | [[Memory]] | Loads, stores e ordenação de acessos |
 | [[Pipeline-Control]] | Stalls, flushes e recuperação de estado |
 
+## Tutoriais
+
+| Página | Descrição |
+|---|---|
+| [Verilog — trilha de estudo](Verilog) | 15 notas curtas de Verilog/SystemVerilog, dos módulos à simulação com Icarus, usando o código do RV32I-pipeline como exemplo |
+
 Cada página traz descrição e objetivo da etapa; o detalhamento é responsabilidade da equipe.
