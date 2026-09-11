@@ -2,6 +2,8 @@
 
 Trata loads e stores. É o estágio mais difícil de um núcleo fora de ordem: diferente dos registradores, os endereços só são conhecidos em tempo de execução, então as dependências entre acessos não podem ser resolvidas no [[Rename-Dispatch]].
 
+> **Decisão em aberto:** ainda não está definido se o núcleo executará as instruções **em ordem** ou **fora de ordem**. Load/store queues, store-to-load forwarding e ambiguidade de memória descritos aqui pressupõem o núcleo fora de ordem; em ordem, os acessos já saem na ordem do programa e o problema quase desaparece. Ver [[Pipeline-Control]].
+
 ## Estruturas
 
 - **Load Queue (LQ)**: loads em voo, em ordem de programa.

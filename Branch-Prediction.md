@@ -2,6 +2,8 @@
 
 Prevê direção e alvo dos desvios já no [[Fetch]], para que a busca nunca pare esperando a resolução em [[Execute]].
 
+> **Decisão em aberto:** ainda não está definido se o núcleo executará as instruções **em ordem** ou **fora de ordem**. A predição é necessária nas duas alternativas; o que muda é a penalidade do erro e a complexidade de restaurar o estado especulativo. Ver [[Pipeline-Control]].
+
 ## Por que fica mais crítico no superescalar
 
 No pipeline escalar de 5 estágios, um erro custa poucos ciclos. Em um núcleo superescalar fora de ordem, o erro custa **largura × profundidade**: todas as instruções especulativas emitidas depois do desvio são descartadas. A penalidade é multiplicada, e a precisão do preditor vira o fator dominante de desempenho.

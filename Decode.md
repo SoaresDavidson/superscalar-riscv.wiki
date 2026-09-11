@@ -2,6 +2,8 @@
 
 Converte o bundle de instruções vindo do [[Fetch]] em micro-operações com campos explícitos: opcode interno, registradores fonte/destino arquiteturais, imediato e sinais de controle.
 
+> **Decisão em aberto:** ainda não está definido se o núcleo executará as instruções **em ordem** ou **fora de ordem**. O Decode é praticamente o mesmo nas duas alternativas; no núcleo em ordem os operandos podem ser lidos já aqui, no fora de ordem a leitura vai para depois da renomeação. Ver [[Pipeline-Control]].
+
 ## Objetivo
 
 Decodificar `N` instruções em paralelo por ciclo, sem que o caminho crítico do decodificador limite a frequência do núcleo.

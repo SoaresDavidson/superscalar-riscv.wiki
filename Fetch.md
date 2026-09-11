@@ -2,6 +2,8 @@
 
 Primeiro estágio do pipeline superescalar. Responsável por entregar um **grupo de instruções** (fetch bundle) por ciclo para o estágio de [[Decode]], mantendo a fila de instruções cheia mesmo diante de desvios e faltas de cache.
 
+> **Decisão em aberto:** ainda não está definido se o núcleo executará as instruções **em ordem** ou **fora de ordem**. O Fetch é praticamente o mesmo nas duas alternativas — muda apenas o custo de uma predição errada. Ver [[Pipeline-Control]].
+
 ## Objetivo
 
 Enquanto o pipeline escalar RV32I busca 1 instrução por ciclo, o núcleo superescalar precisa buscar `N` instruções por ciclo (largura de busca). A meta é sustentar uma taxa de busca maior que a taxa de retirada média, para que a janela de instruções nunca fique vazia.

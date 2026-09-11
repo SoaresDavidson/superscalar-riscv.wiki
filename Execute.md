@@ -2,6 +2,8 @@
 
 Executa as micro-operações emitidas pelo [[Issue]] nas unidades funcionais, e transmite resultado e tag de destino para o resto do núcleo.
 
+> **Decisão em aberto:** ainda não está definido se o núcleo executará as instruções **em ordem** ou **fora de ordem**. As unidades funcionais são as mesmas nas duas alternativas; muda o que acontece no fim da operação — broadcast de tag (fora de ordem) ou write-back direto no banco arquitetural (em ordem). Ver [[Pipeline-Control]].
+
 ## Unidades funcionais
 
 | Unidade | Latência | Pipelined | Operações |

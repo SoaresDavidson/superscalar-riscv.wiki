@@ -2,6 +2,8 @@
 
 Momento em que a unidade funcional termina a operação, o valor é escrito no registrador físico e a entrada do ROB é marcada como concluída. **Conclusão não é retirada**: a instrução ainda é especulativa até chegar ao topo do ROB. Ver [[Retirement]].
 
+> **Decisão em aberto:** esta página descreve a conclusão **fora de ordem**, que ainda não foi decidida. Em um núcleo em ordem não há distinção entre concluir e retirar: o write-back é o próprio commit, feito na ordem do programa, e não existem PRF nem ROB. Ver [[Pipeline-Control]].
+
 ## O que acontece
 
 1. A unidade de [[Execute]] apresenta `{pd, valor, rob_idx, exceção}`.

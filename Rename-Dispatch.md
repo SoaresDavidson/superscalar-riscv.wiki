@@ -2,6 +2,8 @@
 
 Elimina as dependências falsas (WAR e WAW) mapeando registradores arquiteturais em registradores físicos, e insere as micro-operações nas filas de execução e no buffer de reordenação.
 
+> **Decisão em aberto:** este estágio **só existe se o núcleo for fora de ordem**. Em um superescalar em ordem não há renomeação, RAT, banco físico nem ROB — dependências WAR e WAW não chegam a aparecer, porque as instruções escrevem na ordem do programa. A escolha ainda não foi feita: ver [[Pipeline-Control]].
+
 ## Objetivo
 
 Permitir execução fora de ordem sem violar a semântica do programa. Sem renomeação, um núcleo superescalar fora de ordem trava a cada reuso de registrador.

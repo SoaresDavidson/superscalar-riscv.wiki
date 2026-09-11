@@ -2,6 +2,8 @@
 
 Último estágio. Retira as instruções **em ordem de programa** pelo topo do ROB, tornando seus efeitos arquiteturalmente visíveis. É o ponto que reconstrói a ilusão de execução sequencial.
 
+> **Decisão em aberto:** esta página descreve a retirada por ROB, que **só é necessária se o núcleo for fora de ordem**. Em um superescalar em ordem a retirada coincide com o write-back e as exceções já são precisas por construção. A escolha ainda não foi feita: ver [[Pipeline-Control]].
+
 ## Objetivo
 
 Garantir três propriedades que a execução fora de ordem quebra:

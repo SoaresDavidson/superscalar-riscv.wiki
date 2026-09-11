@@ -2,6 +2,8 @@
 
 Guarda as micro-operações despachadas até que seus operandos fiquem prontos e uma unidade funcional esteja livre, e então as envia para o [[Execute]] — possivelmente fora da ordem do programa.
 
+> **Decisão em aberto:** o conteúdo desta página descreve a emissão **fora de ordem**, que ainda não foi decidida. Em um superescalar em ordem não há issue queue nem wakeup-select: as instruções são emitidas em pares, na ordem do programa, e o par inteiro espera se algum operando não estiver pronto (scoreboard simples). Ver [[Pipeline-Control]].
+
 ## Objetivo
 
 Extrair paralelismo em nível de instrução: assim que uma micro-operação fica pronta, ela executa, independente de instruções mais antigas ainda bloqueadas.
