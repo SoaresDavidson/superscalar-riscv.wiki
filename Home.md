@@ -9,30 +9,293 @@ O ponto de partida é o [RV32I-pipeline](https://github.com/SoaresDavidson/RV32I
 **Ainda não foi decidido se as instruções serão executadas em ordem ou fora de ordem.** Superescalar e fora de ordem são escolhas independentes: dá para buscar e emitir várias instruções por ciclo mantendo a ordem estrita do programa.
 
 A comparação entre as alternativas e os critérios de decisão estão em [[Pipeline-Control]]. As etapas marcadas com † abaixo só existem — ou só se separam das demais — se a escolha for pela execução fora de ordem.
+# Decisões de Projeto do Processador Superscalar
+
+## ISA
+
 - [ ] Quantos bits terá a arquitetura?
-- Quais instruções o processador será capaz de executar
-    - [ ] tipo R
-    - [ ] tipo I
-    - [ ] tipo B
-    - [ ] tipo U
-    - [ ] tipo J
-    - [ ] tipo M
-    - [ ] chamadas de SO
-- [ ] vai ter execução fora de ordem? caso tenha:
-* register rename será:
-    - [ ] estrutura a parte.
-    - [ ] parte do ROB
-    - [ ] parte do banco de reg (pooling)
-- dispatch será
-    - [ ] centralizado
-    - [ ] descentralizado
-    - [ ] híbrido
+  - [ ] 32 bits
+  - [ ] 64 bits
+
+- [ ] Quais extensões da ISA serão suportadas?
+  - [ ] Base inteira
+  - [ ] Extensão de multiplicação e divisão
+  - [ ] Outras extensões
+
+- [ ] Quais formatos de instrução serão suportados?
+  - [ ] Tipo R
+  - [ ] Tipo I
+  - [ ] Tipo B
+  - [ ] Tipo U
+  - [ ] Tipo J
+
+- [ ] Haverá chamadas de sistema?
+- [ ] Haverá suporte a acessos desalinhados à memória?
+
+---
+
+## Largura Superscalar
+
+- [ ] Quantas instruções poderão ser buscadas por ciclo?
+- [ ] Quantas instruções poderão ser decodificadas por ciclo?
+- [ ] Quantas instruções poderão ser despachadas por ciclo?
+- [ ] Quantas instruções poderão iniciar execução por ciclo?
+- [ ] Quantas instruções poderão completar por ciclo?
+- [ ] Quantas instruções poderão ser retiradas por ciclo?
+
+---
+
+## Pipeline
+
+- [ ] Quantos estágios terá o pipeline?
+- [ ] Será baseado no TEM?
+  - [ ] Fetch
+  - [ ] Decode
+  - [ ] Dispatch
+  - [ ] Execute
+  - [ ] Complete
+  - [ ] Retire
+
+- [ ] Quais buffers existirão entre os estágios?
+- [ ] Qual será a política de stall/backpressure?
 - [ ] Os pipelines serão interconectados?
-- [ ] vai ter tratamento de interrupções e/ou execeções?
-- [ ] vai ter acesso hierarquia de memória(cache miss e cache hit)
-- [ ] vai ter predição de desvio? se sim qual metodo:
-* - [ ] history-based
-* - [ ] dinamico(ler cap 9 do livro)
+
+---
+
+## Functional Units
+
+- [ ] Quantas ALUs inteiras?
+- [ ] Haverá unidade de multiplicação?
+- [ ] Haverá unidade de divisão?
+- [ ] Haverá Load/Store Unit?
+- [ ] Haverá Branch Unit?
+- [ ] As Functional Units terão pipelines próprios?
+- [ ] Qual será a latência de cada Functional Unit?
+  - [ ] ADD/SUB
+  - [ ] MUL
+  - [ ] DIV
+  - [ ] LOAD
+  - [ ] STORE
+  - [ ] Branch
+
+---
+
+## Banco de Registradores
+
+- [ ] Quantos registradores arquiteturais?
+- [ ] Quantas portas de leitura?
+- [ ] Quantas portas de escrita?
+- [ ] Haverá forwarding/bypassing?
+- [ ] Quantos resultados poderão ser escritos simultaneamente?
+
+---
+
+## Dependências de Dados
+
+- [ ] Como será detectada dependência RAW?
+- [ ] Como WAR será tratada?
+- [ ] Como WAW será tratada?
+- [ ] Dependências falsas serão resolvidas por:
+  - [ ] Stall
+  - [ ] Register Rename
+
+- [ ] Como serão tratados conflitos estruturais?
+
+---
+
+## Execução Fora de Ordem
+
+- [ ] Vai ter execução fora de ordem?
+
+Caso tenha:
+
+### Register Rename
+
+- [ ] Register Rename será:
+  - [ ] Estrutura separada (RRF)
+  - [ ] Parte do ROB
+  - [ ] Physical Register File unificado
+
+- [ ] Quantos registradores físicos existirão?
+- [ ] Haverá Free List?
+- [ ] Quando um registrador físico antigo será liberado?
+
+### Reservation Stations
+
+- [ ] Dispatch / Reservation Stations serão:
+  - [ ] Centralizadas
+  - [ ] Descentralizadas
+  - [ ] Híbridas / Clustered
+
+- [ ] Quantas entradas terão as Reservation Stations?
+
+### Scheduler
+
+- [ ] Haverá Dynamic Instruction Scheduler?
+- [ ] Como será implementado o Wakeup?
+- [ ] Como será implementado o Select?
+- [ ] Quantas instruções poderão ser selecionadas por ciclo?
+
+### ROB
+
+- [ ] Qual será o tamanho do ROB?
+- [ ] Quantas instruções poderão ser inseridas no ROB por ciclo?
+- [ ] Quantas poderão ser retiradas por ciclo?
+- [ ] O retire será sempre em ordem?
+
+---
+
+## Execução em Ordem
+
+Caso não haja OoO:
+
+- [ ] Dispatch será estritamente em ordem?
+- [ ] Uma instrução bloqueada impedirá instruções posteriores de avançar?
+- [ ] WAR/WAW serão tratadas por stalls?
+- [ ] Haverá forwarding para reduzir stalls?
+
+---
+
+## Fetch
+
+- [ ] Qual será o tamanho do Fetch Group?
+- [ ] Como será tratado Row Boundary?
+- [ ] Como será tratado Fetch Misalignment?
+- [ ] Qual será o tamanho do Instruction Buffer?
+- [ ] Será possível buscar mais de uma linha da I-cache no mesmo ciclo?
+
+---
+
+## Predição de Desvio
+
+- [ ] Vai ter predição de desvio?
+
+Caso tenha:
+
+- [ ] Método de predição:
+  - [ ] Always Not Taken
+  - [ ] Backward Taken / Forward Not Taken
+  - [ ] History-Based
+  - [ ] Preditor de 2 bits
+  - [ ] Preditor dinâmico avançado (Capítulo 9)
+
+- [ ] Haverá BTB?
+- [ ] Qual será o tamanho da BTB?
+- [ ] Haverá speculation tags?
+- [ ] Quantos branches não resolvidos poderão existir simultaneamente?
+- [ ] Como será feita recuperação de misprediction?
+  - [ ] Flush
+  - [ ] Squash seletivo
+
+---
+
+## Hierarquia de Memória
+
+- [ ] Vai ter hierarquia de memória?
+- [ ] Haverá I-cache?
+- [ ] Haverá D-cache?
+
+### Cache
+
+- [ ] Tamanho da I-cache
+- [ ] Tamanho da D-cache
+- [ ] Tamanho da cache line
+- [ ] Associatividade:
+  - [ ] Direct-Mapped
+  - [ ] 2-Way
+  - [ ] 4-Way
+  - [ ] Outra
+
+- [ ] Cache será:
+  - [ ] Blocking
+  - [ ] Nonblocking
+
+- [ ] Política de escrita:
+  - [ ] Write-Through
+  - [ ] Write-Back
+
+- [ ] Haverá Dirty Bit?
+- [ ] Qual será a latência de cache hit?
+- [ ] Qual será a latência simulada da memória principal?
+- [ ] Como será tratado cache miss?
+- [ ] Outros acessos poderão continuar durante um cache miss?
+
+---
+
+## Load / Store
+
+- [ ] Haverá Store Buffer?
+- [ ] Haverá Load Queue?
+- [ ] Haverá Load/Store Queue unificada?
+- [ ] Loads poderão ultrapassar Stores?
+- [ ] Haverá Store-to-Load Forwarding?
+- [ ] Haverá detecção de dependências de memória?
+- [ ] Loads poderão executar especulativamente?
+- [ ] Quantos Loads/Stores poderão ser iniciados por ciclo?
+
+---
+
+## Complete e Retire
+
+- [ ] Onde os resultados serão armazenados após Execute?
+  - [ ] ARF
+  - [ ] RRF
+  - [ ] ROB
+  - [ ] Physical Register File
+
+- [ ] Quando o estado arquitetural será atualizado?
+- [ ] Quantas instruções poderão completar por ciclo?
+- [ ] Quantas instruções poderão fazer retire por ciclo?
+
+---
+
+## Interrupções e Exceções
+
+- [ ] Vai ter tratamento de interrupções?
+- [ ] Vai ter tratamento de exceções?
+
+- [ ] Quais exceções serão suportadas?
+  - [ ] Instrução ilegal
+  - [ ] Divisão por zero
+  - [ ] Acesso desalinhado
+  - [ ] Acesso inválido à memória
+  - [ ] Page Fault
+
+- [ ] As exceções serão precisas?
+- [ ] Como será feito o flush do pipeline após uma exceção?
+
+---
+
+## Memória Virtual
+
+- [ ] Haverá memória virtual?
+
+Caso tenha:
+
+- [ ] MMU
+- [ ] TLB
+- [ ] Page Table
+- [ ] Page Table Walker
+- [ ] Page Fault
+- [ ] Permissões de página
+- [ ] Tradução de endereço virtual para físico
+
+---
+
+## Métricas e Instrumentação
+
+- [ ] Medir IPC
+- [ ] Medir CPI
+- [ ] Contar ciclos totais
+- [ ] Contar instruções executadas
+- [ ] Contar stalls por dependência
+- [ ] Contar stalls estruturais
+- [ ] Medir taxa de acerto da predição de desvio
+- [ ] Medir I-cache hit/miss
+- [ ] Medir D-cache hit/miss
+- [ ] Medir ocupação média do ROB
+- [ ] Medir ocupação média das Reservation Stations
+- [ ] Medir quantidade de instruções descartadas por misprediction
 
 
 ## Etapas do processador
