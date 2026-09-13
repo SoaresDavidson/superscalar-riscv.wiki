@@ -9,6 +9,31 @@ O ponto de partida é o [RV32I-pipeline](https://github.com/SoaresDavidson/RV32I
 **Ainda não foi decidido se as instruções serão executadas em ordem ou fora de ordem.** Superescalar e fora de ordem são escolhas independentes: dá para buscar e emitir várias instruções por ciclo mantendo a ordem estrita do programa.
 
 A comparação entre as alternativas e os critérios de decisão estão em [[Pipeline-Control]]. As etapas marcadas com † abaixo só existem — ou só se separam das demais — se a escolha for pela execução fora de ordem.
+- [ ] Quantos bits terá a arquitetura?
+- Quais instruções o processador será capaz de executar
+    - [ ] tipo R
+    - [ ] tipo I
+    - [ ] tipo B
+    - [ ] tipo U
+    - [ ] tipo J
+    - [ ] tipo M
+    - [ ] chamadas de SO
+- [ ] vai ter execução fora de ordem? caso tenha:
+* register rename será:
+    - [ ] estrutura a parte.
+    - [ ] parte do ROB
+    - [ ] parte do banco de reg (pooling)
+- dispatch será
+    - [ ] centralizado
+    - [ ] descentralizado
+    - [ ] híbrido
+- [ ] Os pipelines serão interconectados?
+- [ ] vai ter tratamento de interrupções e/ou execeções?
+- [ ] vai ter acesso hierarquia de memória(cache miss e cache hit)
+- [ ] vai ter predição de desvio? se sim qual metodo:
+* - [ ] history-based
+* - [ ] dinamico(ler cap 9 do livro)
+
 
 ## Etapas do processador
 
