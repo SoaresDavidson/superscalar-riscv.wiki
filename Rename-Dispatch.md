@@ -100,3 +100,34 @@ MapTable[R3] = P35
 - free list --> fila circular com os registradores físicos livres
 - pending target return queue --> fila circular dos registradores que foram substituídos, mas que suas instruções ainda precisam ser commitadas. Depois de commitas, esses regs irão para a free list
 
+## Dispatch
+<img width="512" height="353" alt="image" src="https://github.com/user-attachments/assets/b222def0-2bd4-4a54-9496-cd0b91fba2fd" />
+
+O dispatch retira instruções do **Dispatch Buffer** e aloca os recursos necessários para que elas entrem no núcleo de execução.
+
+Para uma instrução ser despachada em um núcleo fora de ordem, normalmente precisam existir simultaneamente:
+
+1. um registrador de rename livre, caso a instrução possua destino;
+2. uma entrada livre no **ROB**;
+3. uma entrada livre na **Reservation Station** adequada.
+
+Se algum dos recursos necessários não estiver disponível, o dispatch deve parar (`stall`). As entradas do ROB são sempre alocadas em **ordem de programa**, mesmo que posteriormente as instruções executem fora de ordem.
+
+```text
+Dispatch Buffer
+      |
+      v
++--------------------+
+| Verifica recursos  |
++--------------------+
+   |      |      |
+   v      v      v
+ Rename  ROB     RS
+ register entry  entry
+   |      |      |
+   +------+------+
+          |
+          v
+     Dispatch
+
+
