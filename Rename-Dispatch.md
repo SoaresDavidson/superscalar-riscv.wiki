@@ -2,7 +2,7 @@
 
 Mapeia os registradores arquiteturais em registradores físicos e insere as instruções nas filas de execução.
 
-> Etapa que **só existe se o núcleo for fora de ordem** — decisão ainda em aberto, ver [[Pipeline-Control]].
+> Etapa que **só existe se o núcleo for fora de ordem** — decisão ainda em aberto, ver [[Decisoes-de-Projeto]].
 
 ## Objetivo
 

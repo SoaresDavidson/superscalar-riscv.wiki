@@ -1,6 +1,7 @@
 ### Etapas
 
 - [[Home]]
+- [[Decisoes-de-Projeto]]
 - [[Fetch]]
 - [[Decode]]
 - [[Rename-Dispatch]]

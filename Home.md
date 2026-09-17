@@ -4,11 +4,11 @@ Documentação dos estudos e decisões de projeto do processador superescalar RI
 
 O ponto de partida é o [RV32I-pipeline](https://github.com/SoaresDavidson/RV32I-pipeline): pipeline escalar de 5 estágios com forwarding, detecção de hazards, BTB e multiplicador pipelined. Este projeto estende aquele núcleo para **busca, emissão e retirada múltiplas por ciclo**.
 
-## Decisão em aberto: em ordem x fora de ordem
+## Decisões de projeto
 
-**Ainda não foi decidido se as instruções serão executadas em ordem ou fora de ordem.** Superescalar e fora de ordem são escolhas independentes: dá para buscar e emitir várias instruções por ciclo mantendo a ordem estrita do programa.
+As decisões tomadas e as ainda em aberto estão em **[[Decisoes-de-Projeto]]**, organizadas pelo que a ISA RISC-V impõe ou facilita: subconjunto RV32IM sem C, largura 2, decode paralelo por campos fixos, ausência de flags, `x0`, RAS por convenção de `x1`/`x5`, exceções precisas, entre outras.
 
-A comparação entre as alternativas e os critérios de decisão estão em [[Pipeline-Control]]. As etapas marcadas com † abaixo só existem — ou só se separam das demais — se a escolha for pela execução fora de ordem.
+A decisão principal segue **em aberto**: se as instruções serão executadas **em ordem** ou **fora de ordem**. As etapas marcadas com † abaixo só existem — ou só se separam das demais — se a escolha for pela execução fora de ordem.
 # Decisões de Projeto do Processador Superscalar
 
 ## ISA

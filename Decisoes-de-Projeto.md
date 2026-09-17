@@ -1,0 +1,167 @@
+# Decisões de Projeto
+
+Decisões de projeto do núcleo superescalar, organizadas pelo que a arquitetura **RISC-V** impõe ou facilita. Cada decisão traz o fato da ISA que a motiva, a escolha feita e o estado atual (**decidida** ou **em aberto**).
+
+A ISA foi projetada para ser fácil de implementar em pipelines largos: codificação de tamanho fixo, campos de registrador em posição fixa, ausência de flags de condição, ausência de delay slots e no máximo um registrador de destino por instrução. Boa parte das decisões abaixo é consequência direta disso.
+
+---
+
+## 1. Subconjunto da ISA: RV32IM, sem extensão C
+
+**Estado: decidida.**
+
+O núcleo implementa **RV32I + M** (multiplicação), o mesmo subconjunto do [RV32I-pipeline](https://github.com/SoaresDavidson/RV32I-pipeline).
+
+A extensão **C** (instruções comprimidas de 16 bits) fica **fora do escopo**. Com ela, uma instrução pode começar em qualquer endereço múltiplo de 2 e atravessar a fronteira do bundle de busca, o que obriga o [[Fetch]] a realinhar e o [[Decode]] a expandir antes de decodificar. Sem C, toda instrução tem 32 bits e o bundle de `N` instruções é um bloco alinhado de `4N` bytes — a memória de instruções entrega `N` palavras por ciclo sem lógica de realinhamento.
+
+Divisão (`div`, `divu`, `rem`, `remu`) faz parte de M, mas fica para depois: não é pipelinável de forma simples e exigiria uma unidade bloqueante de latência variável.
+
+## 2. Largura do núcleo: 2
+
+**Estado: decidida como ponto de partida.**
+
+Busca, decodificação, emissão e retirada de **2 instruções por ciclo**. É o menor superescalar possível e o que mantém o projeto próximo do pipeline escalar já validado. A largura entra como parâmetro dos módulos para que aumentar para 4 seja uma mudança de constante, não de estrutura.
+
+## 3. Decodificação paralela usando as posições fixas da ISA
+
+**Estado: decidida.**
+
+Em todos os formatos RISC-V (R, I, S, B, U, J), os campos ficam nos mesmos bits:
+
+| Campo | Bits |
+|---|---|
+| `opcode` | 6:0 |
+| `rd` | 11:7 |
+| `funct3` | 14:12 |
+| `rs1` | 19:15 |
+| `rs2` | 24:20 |
+| `funct7` | 31:25 |
+
+Só o imediato muda de formato para formato. Consequências aproveitadas:
+
+- Os `N` decodificadores são cópias idênticas e independentes — não há dependência entre slots.
+- As dependências entre instruções do **mesmo bundle** (o `rs1`/`rs2` de um slot é igual ao `rd` de um slot anterior?) podem ser detectadas comparando bits fixos **antes** da decodificação completa, em paralelo com ela. Isso tira a rede de comparadores do caminho crítico do [[Rename-Dispatch]].
+- Para saber se uma instrução escreve `rd`, basta o `opcode`: stores (`S`) e branches (`B`) não escrevem; todo o resto escreve. Não é preciso decodificar `funct3`/`funct7` para isso.
+
+## 4. Sem flags de condição
+
+**Estado: decidida (imposta pela ISA).**
+
+RISC-V não tem registrador de flags. Os desvios condicionais (`beq`, `bne`, `blt`, `bge`, `bltu`, `bgeu`) comparam `rs1` com `rs2` diretamente, e `slt`/`sltu` produzem o resultado em um registrador comum.
+
+Consequência: **não existe renomeação de flags** nem dependência implícita entre instruções aritméticas e desvios. A unidade de desvio é um comparador de 32 bits mais um somador para o alvo; o renomeador só lida com registradores inteiros. Arquiteturas com flags (x86, ARM) precisam de um mecanismo separado para isso — aqui ele simplesmente não existe.
+
+## 5. `x0` fixo em zero
+
+**Estado: decidida (imposta pela ISA).**
+
+`x0` sempre lê zero e ignora escritas. Tratamento:
+
+- Instrução com `rd = x0` não aloca registrador físico, não escreve no banco e não precisa de write-back. Vale para `nop` (`addi x0, x0, 0`) e para usos como `jal x0, alvo` (jump sem link).
+- Leitura de `rs = x0` devolve a constante zero, sem consultar o banco físico. No caminho fora de ordem, o operando já nasce pronto.
+
+## 6. No máximo um registrador de destino por instrução
+
+**Estado: decidida (imposta pela ISA).**
+
+Nenhuma instrução de RV32IM escreve mais de um registrador. Logo o [[Rename-Dispatch]] aloca **no máximo um** registrador físico por instrução e o ROB guarda **um** mapeamento antigo por entrada. Stores, branches e `fence` não alocam nada.
+
+A única exceção prática são pares `mulh`/`mul` (ou `mulhu`/`mul`) com os mesmos operandos, que a especificação recomenda fundir para obter os 64 bits do produto de uma vez. **Em aberto**: implementar essa fusão no [[Decode]] ou tratar como duas instruções independentes.
+
+## 7. Predição de desvios com as convenções da ISA
+
+**Estado: decidida.**
+
+RISC-V não tem bits de dica estática nos desvios. O que a ISA oferece:
+
+- **Retornos**: a especificação define que `jalr` com `rs1 = x1` ou `x5` é retorno (pop na pilha de retorno) e `jal`/`jalr` com `rd = x1` ou `x5` é chamada (push). A [[Branch-Prediction]] implementa uma **RAS** seguindo essa convenção — é o que permite prever `ret` mesmo quando o alvo muda a cada chamador.
+- **Sinal do imediato**: em `B`-type o deslocamento tem sinal; deslocamento negativo indica laço. Heurística de partida a frio: **tomado se para trás, não tomado se para frente**, até o preditor dinâmico aquecer.
+- **`jal`**: alvo é `pc + imm`, conhecido já no decode. Não precisa de BTB nem de resolução em [[Execute]] — o [[Fetch]] pode redirecionar assim que a instrução for identificada.
+
+O BTB do pipeline escalar é reaproveitado para `jalr` genérico e para os alvos dos branches.
+
+## 8. Acesso à memória: só base + deslocamento
+
+**Estado: decidida (imposta pela ISA).**
+
+Loads e stores usam um único modo de endereçamento: `rs1 + imm12`. A AGU é um somador de 32 bits. Tamanhos byte/half/word com extensão de sinal (`lb`, `lh`) ou zero (`lbu`, `lhu`) — resolvidos por `funct3`, sem estado extra.
+
+Acessos **desalinhados**: a ISA permite ao hardware suportar ou gerar exceção. Decisão: **gerar exceção de desalinhamento**, como no pipeline escalar. Suporte em hardware exigiria dividir o acesso em dois e complicaria a fila de stores.
+
+Ordem de bytes: **little-endian**, única obrigatória em RV32.
+
+## 9. Modelo de memória e `fence`
+
+**Estado: em aberto.**
+
+RISC-V adota o modelo RVWMO. Com um único núcleo e sem dispositivos mapeados em memória, a ordem observada é a do próprio programa e `fence` pode ser tratado como instrução que **drena a fila de stores** antes de prosseguir. `fence.i` (sincronização de instruções) exige descartar o que foi buscado e recomeçar do próximo PC — importa só se houver código automodificável nos testes.
+
+A decidir: se `fence` vira nop ou dreno, e se `fence.i` entra no escopo.
+
+## 10. Exceções precisas e CSRs mínimos
+
+**Estado: decidida em parte.**
+
+A especificação exige exceções **precisas**: `mepc` deve apontar para a instrução faltosa e nenhum efeito de instrução posterior pode ser visível. Fontes de exceção no subconjunto: instrução ilegal, `ecall`, `ebreak`, acesso desalinhado.
+
+- Em um núcleo **em ordem**, precisão vem por construção.
+- Em um núcleo **fora de ordem**, é o motivo de existir o ROB: a exceção só é levantada quando a instrução chega ao topo, em [[Retirement]].
+
+CSRs mínimos para isso (Zicsr): `mepc`, `mcause`, `mtvec`, `mtval`. **Em aberto**: se o núcleo terá tratador de exceção de verdade ou apenas parará a simulação reportando a causa — o suficiente para validar a precisão.
+
+Instruções que alteram estado de controle (`csrrw`, `ecall`, `fence.i`, `mret`) são **serializantes**: executam apenas quando são a instrução mais antiga em voo, com o pipeline drenado.
+
+## 11. Extensão M: reaproveitar o multiplicador pipelined
+
+**Estado: decidida.**
+
+`mul`, `mulh`, `mulhu`, `mulhsu` vão para o `MulPipelined32Bits` do pipeline escalar, que já aceita uma operação nova por ciclo com latência maior que 1. O [[Issue]] precisa apenas saber a latência para acordar os dependentes no ciclo certo. Uma única unidade MUL para a largura 2, já que multiplicações são minoria.
+
+## 12. Execução em ordem x fora de ordem
+
+**Estado: em aberto — decisão principal do projeto.**
+
+Superescalar e fora de ordem são escolhas independentes: o núcleo pode buscar e emitir várias instruções por ciclo mantendo a ordem estrita do programa. A ISA não força nenhuma das duas — mas as decisões 4, 5 e 6 acima (sem flags, `x0`, um destino por instrução) tornam a renomeação em RISC-V mais barata do que em outras arquiteturas, o que pesa a favor do fora de ordem.
+
+| | Superescalar **em ordem** | Superescalar **fora de ordem** |
+|---|---|---|
+| Emissão | Em pares, na ordem do programa | Qualquer instrução pronta, em qualquer ordem |
+| Dependência falsa (WAR/WAW) | Não aparece | Precisa de renomeação |
+| Estruturas necessárias | Scoreboard, forwarding | RAT, banco físico, free list, issue queue, ROB |
+| [[Rename-Dispatch]] | Não existe | Essencial |
+| [[Completion]] x [[Retirement]] | São a mesma coisa | Separados |
+| Exceções precisas | Por construção | Só com ROB |
+| Custo de miss de cache | Trava o núcleo | Só trava as dependentes |
+| Esforço de verificação | Próximo do pipeline escalar atual | Bem maior |
+
+Critérios para decidir:
+
+- **Escopo**: o fora de ordem é um projeto novo; o em ordem é uma extensão incremental do pipeline escalar existente.
+- **Ganho real**: medir em simulação quanto o em ordem perde por bloqueio de dependência nos binários de teste.
+- **Caminho incremental**: construir o em ordem primeiro e usá-lo como base — e como modelo de referência — para o fora de ordem. [[Fetch]], [[Decode]], [[Branch-Prediction]] e boa parte do [[Execute]] servem aos dois.
+
+## 13. Verificação contra o pipeline escalar
+
+**Estado: decidida.**
+
+O RV32I-pipeline vira **modelo de referência**: os mesmos binários (`testBenchs/binarios/`) rodam nos dois núcleos e o estado arquitetural final (banco de registradores e memória) precisa ser idêntico. Como a ISA define exatamente esse estado, a comparação é objetiva e pega qualquer erro de ordenação, renomeação ou recuperação de especulação.
+
+---
+
+## Resumo
+
+| # | Decisão | Estado |
+|---|---|---|
+| 1 | RV32IM, sem C, sem divisão inicialmente | decidida |
+| 2 | Largura 2, parametrizável | decidida |
+| 3 | Decode paralelo por campos fixos | decidida |
+| 4 | Sem renomeação de flags | imposta pela ISA |
+| 5 | `x0` não aloca nem lê do banco | imposta pela ISA |
+| 6 | Um destino físico por instrução; fusão `mulh`/`mul` | em aberto (fusão) |
+| 7 | RAS por convenção de `x1`/`x5`; `jal` resolvido no decode | decidida |
+| 8 | AGU = somador; desalinhado gera exceção; little-endian | decidida |
+| 9 | Tratamento de `fence` / `fence.i` | em aberto |
+| 10 | Exceções precisas; CSRs mínimos; serialização | em parte |
+| 11 | Reaproveitar `MulPipelined32Bits` | decidida |
+| 12 | Em ordem x fora de ordem | **em aberto** |
+| 13 | Pipeline escalar como modelo de referência | decidida |
