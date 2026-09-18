@@ -26,6 +26,7 @@ O trabalho do register rename é renomear o registrador, removendo dependencia d
 
 <img width="614" height="283" alt="image" src="https://github.com/user-attachments/assets/16b3b52a-daef-4f0f-8e9c-ba36dc3aeced" />
 
+
 resumidamente:
 ```
 if ARF[rs].busy == 0:
@@ -48,6 +49,8 @@ Nessa implementação o banco de reg da arquitetura(ARF) possui o campo dados, b
 - busy indica que aquele reg possui uma escrita pendente
 - tag indica para qual reg do register rename file(RRF) ele foi renomeado. 
 - Necessária estrutura para que o RRF receba dados das uniades funcionais e consiga escrever no banco de registradores
+
+![alt](https://github.com/SoaresDavidson/superscalar-riscv/blob/main/docs/desenho_caminho_dados/register_rename_datapath/register_rename.drawio.svg)
 
 Fluxo de exemplo
 ```mermaid
@@ -83,9 +86,13 @@ ROB já possui estrutura para escrever e atualizar o ARF, além de já ser acess
 
 - Mesma idea: registradores destinos recebem um novo nome e registradores operandos seguem o mesmo fluxo para escolher de onde ler o dado, com a diferença do tag ser usado como índice no ROB.
 
+![alt](https://github.com/SoaresDavidson/superscalar-riscv/blob/main/docs/desenho_caminho_dados/register_rename_rob_datapath/register_rename_rob.drawio.svg)
+
 #### Pooled Register File (PRF)
 
 Nessa implementação, o banco de registradores arquiteturais (ARF) e o banco de registradores renomeados (RRF) são substituídos por um único **Physical Register File (PRF)**. Cada registrador físico pode representar tanto o estado arquitetural atual quanto um resultado temporário de uma instrução ainda não concluída.
+
+![alt](https://github.com/SoaresDavidson/superscalar-riscv/blob/main/docs/desenho_caminho_dados/register_rename_prf_datapath/register_rename_prf.drawio.svg)
 
 
 A associação entre registradores arquiteturais e físicos é mantida por uma **Map Table**:
@@ -98,7 +105,20 @@ MapTable[R3] = P35
 <img width="635" height="244" alt="image" src="https://github.com/user-attachments/assets/d5a884ae-84d9-4571-bcfe-33147d008f50" />
 
 - free list --> fila circular com os registradores físicos livres
+
+![alt](https://github.com/SoaresDavidson/superscalar-riscv/blob/main/docs/desenho_caminho_dados/register_rename_structures/free_list.drawio.svg)
+
 - pending target return queue --> fila circular dos registradores que foram substituídos, mas que suas instruções ainda precisam ser commitadas. Depois de commitas, esses regs irão para a free list
+
+#### Estruturas gerais do register rename
+
+![alt](https://github.com/SoaresDavidson/superscalar-riscv/blob/main/docs/desenho_caminho_dados/register_rename_structures/mapping_table.drawio.svg)
+
+![alt](https://github.com/SoaresDavidson/superscalar-riscv/blob/main/docs/desenho_caminho_dados/register_rename_structures/rrf.drawio.svg)
+
+![alt](https://github.com/SoaresDavidson/superscalar-riscv/blob/main/docs/desenho_caminho_dados/register_rename_structures/unified_physical_register_file.drawio.svg)
+
+![alt](https://github.com/SoaresDavidson/superscalar-riscv/blob/main/docs/desenho_caminho_dados/register_rename_structures/arf.drawio.svg)
 
 ## Dispatch
 <img width="512" height="353" alt="image" src="https://github.com/user-attachments/assets/b222def0-2bd4-4a54-9496-cd0b91fba2fd" />
