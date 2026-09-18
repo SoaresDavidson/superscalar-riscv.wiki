@@ -307,7 +307,8 @@ Caso tenha:
 |---|---|
 | [[Fetch]] | Busca um bundle de `N` instruções por ciclo |
 | [[Decode]] | Decodifica o bundle em paralelo |
-| [[Rename-Dispatch]] † | Renomeia registradores e despacha para as filas |
+| [[Register-Rename]] † | Renomeia registradores: ARF, RRF, Mapping Table, PRF, Free List |
+| [[Dispatch]] † | Despacha para as filas: ROB, Reservation Station, valor vs tag |
 | [[Issue]] | Espera operandos e emite para as unidades funcionais |
 | [[Execute]] | Unidades funcionais e resolução de desvios |
 | [[Completion]] † | Write-back do resultado |

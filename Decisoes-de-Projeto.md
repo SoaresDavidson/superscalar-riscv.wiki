@@ -40,7 +40,7 @@ Em todos os formatos RISC-V (R, I, S, B, U, J), os campos ficam nos mesmos bits:
 Só o imediato muda de formato para formato. Consequências aproveitadas:
 
 - Os `N` decodificadores são cópias idênticas e independentes — não há dependência entre slots.
-- As dependências entre instruções do **mesmo bundle** (o `rs1`/`rs2` de um slot é igual ao `rd` de um slot anterior?) podem ser detectadas comparando bits fixos **antes** da decodificação completa, em paralelo com ela. Isso tira a rede de comparadores do caminho crítico do [[Rename-Dispatch]].
+- As dependências entre instruções do **mesmo bundle** (o `rs1`/`rs2` de um slot é igual ao `rd` de um slot anterior?) podem ser detectadas comparando bits fixos **antes** da decodificação completa, em paralelo com ela. Isso tira a rede de comparadores do caminho crítico do [[Dispatch]].
 - Para saber se uma instrução escreve `rd`, basta o `opcode`: stores (`S`) e branches (`B`) não escrevem; todo o resto escreve. Não é preciso decodificar `funct3`/`funct7` para isso.
 
 ## 4. Sem flags de condição
@@ -64,7 +64,7 @@ Consequência: **não existe renomeação de flags** nem dependência implícita
 
 **Estado: decidida (imposta pela ISA).**
 
-Nenhuma instrução de RV32IM escreve mais de um registrador. Logo o [[Rename-Dispatch]] aloca **no máximo um** registrador físico por instrução e o ROB guarda **um** mapeamento antigo por entrada. Stores, branches e `fence` não alocam nada.
+Nenhuma instrução de RV32IM escreve mais de um registrador. Logo o [[Register-Rename]] aloca **no máximo um** registrador físico por instrução e o ROB guarda **um** mapeamento antigo por entrada. Stores, branches e `fence` não alocam nada.
 
 A única exceção prática são pares `mulh`/`mul` (ou `mulhu`/`mul`) com os mesmos operandos, que a especificação recomenda fundir para obter os 64 bits do produto de uma vez. **Em aberto**: implementar essa fusão no [[Decode]] ou tratar como duas instruções independentes.
 
@@ -128,7 +128,8 @@ Superescalar e fora de ordem são escolhas independentes: o núcleo pode buscar 
 | Emissão | Em pares, na ordem do programa | Qualquer instrução pronta, em qualquer ordem |
 | Dependência falsa (WAR/WAW) | Não aparece | Precisa de renomeação |
 | Estruturas necessárias | Scoreboard, forwarding | RAT, banco físico, free list, issue queue, ROB |
-| [[Rename-Dispatch]] | Não existe | Essencial |
+| [[Register-Rename]] | Não existe | Essencial |
+| [[Dispatch]] | Não existe | Essencial |
 | [[Completion]] x [[Retirement]] | São a mesma coisa | Separados |
 | Exceções precisas | Por construção | Só com ROB |
 | Custo de miss de cache | Trava o núcleo | Só trava as dependentes |
