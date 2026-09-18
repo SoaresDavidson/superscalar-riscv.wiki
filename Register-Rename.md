@@ -108,6 +108,9 @@ Mesma ideia: registradores destino recebem um novo nome e registradores operando
 
 ![Caminho de dados — register rename como parte do ROB](https://github.com/SoaresDavidson/superscalar-riscv/blob/main/docs/desenho_caminho_dados/register_rename_rob_datapath/register_rename_rob.drawio.svg)
 
+> [!WARNING]
+> dessa forma instruções que não escrevem em registrador(como jumps) vão receber um register rename de todo jeito
+
 Estruturas usadas: [ARF](#arf) · [Mapping Table](#mapping-table) · [ROB Entry](#rob-entry)
 
 ---
@@ -140,10 +143,6 @@ Estruturas usadas: [PRF unificado](#prf-unificado) · [Mapping Table](#mapping-t
 ---
 
 ## Estruturas
-
-Visão geral de todas as estruturas juntas:
-
-![Estruturas do register rename](https://github.com/SoaresDavidson/superscalar-riscv/blob/main/docs/desenho_caminho_dados/register_rename_structures/register_rename_structures.drawio.svg)
 
 ### Mapping Table
 
