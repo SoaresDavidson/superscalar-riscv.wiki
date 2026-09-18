@@ -4,6 +4,9 @@ Documentação dos estudos e decisões de projeto do processador superescalar RI
 
 O ponto de partida é o [RV32I-pipeline](https://github.com/SoaresDavidson/RV32I-pipeline): pipeline escalar de 5 estágios com forwarding, detecção de hazards, BTB e multiplicador pipelined. Este projeto estende aquele núcleo para **busca, emissão e retirada múltiplas por ciclo**.
 
+## Diagrama
+![alt](https://github.com/SoaresDavidson/superscalar-riscv/blob/main/docs/desenho_caminho_dados/superscalar_datapath/superscalar_datapath.drawio.svg)
+
 ## Decisões de projeto
 
 As decisões tomadas e as ainda em aberto estão em **[[Decisoes-de-Projeto]]**, organizadas pelo que a ISA RISC-V impõe ou facilita: subconjunto RV32IM sem C, largura 2, decode paralelo por campos fixos, ausência de flags, `x0`, RAS por convenção de `x1`/`x5`, exceções precisas, entre outras.
