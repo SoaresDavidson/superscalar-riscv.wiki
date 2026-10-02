@@ -16,6 +16,7 @@
 - [[Branch-Prediction]]
 - [[Memory]]
 - [[Pipeline-Control]]
+- [[ISA-RV64]]
 
 ### Tutoriais
 
@@ -35,6 +36,7 @@
   - [13 - Simulação com Icarus Verilog](Verilog-13-Simulacao-com-Icarus-Verilog)
   - [14 - Erros comuns](Verilog-14-Erros-comuns)
   - [15 - SystemVerilog e diferenças](Verilog-15-SystemVerilog-e-diferencas-para-Verilog)
+- [Make — tutorial da ferramenta](Makefile)
 
 ### Referências
 

@@ -327,5 +327,6 @@ Caso tenha:
 | Página | Descrição |
 |---|---|
 | [Verilog — trilha de estudo](Verilog) | 15 notas curtas de Verilog/SystemVerilog, dos módulos à simulação com Icarus, usando o código do RV32I-pipeline como exemplo |
+| [Make — tutorial da ferramenta](Makefile) | Como usar o GNU Make: regras, dependências, variáveis, regras de padrão e opções, com exemplos em Icarus Verilog |
 
 Cada página traz descrição e objetivo da etapa; o detalhamento é responsabilidade da equipe.

@@ -16,11 +16,11 @@ A extensão **C** (instruções comprimidas de 16 bits) fica **fora do escopo**.
 
 Divisão (`div`, `divu`, `rem`, `remu`) faz parte de M, mas fica para depois: não é pipelinável de forma simples e exigiria uma unidade bloqueante de latência variável.
 
-## 2. Largura do núcleo: 2
+## 2. Largura do núcleo: 3
 
 **Estado: decidida como ponto de partida.**
 
-Busca, decodificação, emissão e retirada de **2 instruções por ciclo**. É o menor superescalar possível e o que mantém o projeto próximo do pipeline escalar já validado. A largura entra como parâmetro dos módulos para que aumentar para 4 seja uma mudança de constante, não de estrutura.
+Busca, decodificação, emissão e retirada de **3 instruções por ciclo** (por enquanto). A largura inicial era 2; passou a 3 para exercitar dependências dentro do bundle além do caso de um único par. A largura entra como parâmetro dos módulos para que mudar a largura seja uma mudança de constante, não de estrutura.
 
 ## 3. Decodificação paralela usando as posições fixas da ISA
 
@@ -115,7 +115,7 @@ Instruções que alteram estado de controle (`csrrw`, `ecall`, `fence.i`, `mret`
 
 **Estado: decidida.**
 
-`mul`, `mulh`, `mulhu`, `mulhsu` vão para o `MulPipelined32Bits` do pipeline escalar, que já aceita uma operação nova por ciclo com latência maior que 1. O [[Issue]] precisa apenas saber a latência para acordar os dependentes no ciclo certo. Uma única unidade MUL para a largura 2, já que multiplicações são minoria.
+`mul`, `mulh`, `mulhu`, `mulhsu` vão para o `MulPipelined32Bits` do pipeline escalar, que já aceita uma operação nova por ciclo com latência maior que 1. O [[Issue]] precisa apenas saber a latência para acordar os dependentes no ciclo certo. Uma única unidade MUL para a largura 3, já que multiplicações são minoria.
 
 ## 12. Execução em ordem x fora de ordem
 
@@ -154,7 +154,7 @@ O RV32I-pipeline vira **modelo de referência**: os mesmos binários (`testBench
 | # | Decisão | Estado |
 |---|---|---|
 | 1 | RV32IM, sem C, sem divisão inicialmente | decidida |
-| 2 | Largura 2, parametrizável | decidida |
+| 2 | Largura 3, parametrizável | decidida |
 | 3 | Decode paralelo por campos fixos | decidida |
 | 4 | Sem renomeação de flags | imposta pela ISA |
 | 5 | `x0` não aloca nem lê do banco | imposta pela ISA |
