@@ -40,7 +40,7 @@ Em todos os formatos RISC-V (R, I, S, B, U, J), os campos ficam nos mesmos bits:
 Só o imediato muda de formato para formato. Consequências aproveitadas:
 
 - Os `N` decodificadores são cópias idênticas e independentes — não há dependência entre slots.
-- As dependências entre instruções do **mesmo bundle** (o `rs1`/`rs2` de um slot é igual ao `rd` de um slot anterior?) podem ser detectadas comparando bits fixos **antes** da decodificação completa, em paralelo com ela. Isso tira a rede de comparadores do caminho crítico do [[Dispatch]].
+- As dependências entre instruções do **mesmo bundle** (o `rs1`/`rs2` de um slot é igual ao `rd` de um slot anterior?) podem ser detectadas comparando bits fixos **antes** da decodificação completa, em paralelo com ela. Isso tira a rede de comparadores do caminho crítico do [[Dispatch]]. **Decidido**: os comparadores ficam no [[Decode]], e o [[Register-Rename]] recebe as dependências do bundle já resolvidas (para cada fonte e cada `rd`, qual slot anterior é o escritor mais próximo); o rename não compara números de registrador.
 - Para saber se uma instrução escreve `rd`, basta o `opcode`: stores (`S`) e branches (`B`) não escrevem; todo o resto escreve. Não é preciso decodificar `funct3`/`funct7` para isso.
 
 ## 4. Sem flags de condição
@@ -147,6 +147,25 @@ Critérios para decidir:
 
 O RV32I-pipeline vira **modelo de referência**: os mesmos binários (`testBenchs/binarios/`) rodam nos dois núcleos e o estado arquitetural final (banco de registradores e memória) precisa ser idêntico. Como a ISA define exatamente esse estado, a comparação é objetiva e pega qualquer erro de ordenação, renomeação ou recuperação de especulação.
 
+## 14. Dono da fila de ordem: ROB externo
+
+**Estado: decidida** (para PRF e RRF; a escolha da variante de rename segue em aberto).
+
+O ROB é um módulo à parte e o único dono da ordem de programa. O módulo de [[Register-Rename]] não guarda fila de ordem: no dispatch devolve `dst_tag` e `old_tag`, e no commit recebe do ROB `commit_rd`, `commit_tag` e `commit_old_tag` apenas para instruções com destino (`has_dest`). Isso evita duas filas (`head`/`tail`/`count`) que precisariam andar sincronizadas, e permite que stores e desvios ocupem o ROB sem passar pelo rename.
+
+- **Motivo**: o rename só enxerga instruções que escrevem registrador; o ROB precisa enxergar todas. A `old_tag` só existe no ciclo do dispatch, então o ROB a captura ali.
+- **Custo**: o rename perde o commit autônomo e o testbench unitário passa a usar um ROB simulado (mock) para dirigir as entradas de commit.
+- **Em aberto**: caminho de leitura do valor retirado para a verificação da decisão 13 (hoje `commit_data`).
+
+## 15. Dispatch do bundle: tudo ou nada
+
+**Estado: decidida.**
+
+O bundle de até `W` instruções entra no rename inteiro ou não entra. Se as tags livres não bastam para todos os slots que escrevem registrador, ou se o ROB não tem entradas para todos os slots válidos, o bundle inteiro espera; não há aceitação parcial de um prefixo.
+
+- **Motivo**: um único `dispatch_ready` para o bundle. Com aceitação parcial, o Decode precisaria reapresentar os slots restantes deslocados para o slot 0, e as dependências calculadas para o bundle original deixariam de valer.
+- **Custo**: com poucas tags livres, um bundle cujo primeiro slot caberia fica parado. Só pesa quando a Free List está quase vazia.
+
 ---
 
 ## Resumo
@@ -155,7 +174,7 @@ O RV32I-pipeline vira **modelo de referência**: os mesmos binários (`testBench
 |---|---|---|
 | 1 | RV32IM, sem C, sem divisão inicialmente | decidida |
 | 2 | Largura 3, parametrizável | decidida |
-| 3 | Decode paralelo por campos fixos | decidida |
+| 3 | Decode paralelo por campos fixos; comparadores do bundle no decode | decidida |
 | 4 | Sem renomeação de flags | imposta pela ISA |
 | 5 | `x0` não aloca nem lê do banco | imposta pela ISA |
 | 6 | Um destino físico por instrução; fusão `mulh`/`mul` | em aberto (fusão) |
@@ -165,4 +184,6 @@ O RV32I-pipeline vira **modelo de referência**: os mesmos binários (`testBench
 | 10 | Exceções precisas; CSRs mínimos; serialização | em parte |
 | 11 | Reaproveitar `MulPipelined32Bits` | decidida |
 | 12 | Em ordem x fora de ordem | **em aberto** |
+| 14 | ROB externo é dono da fila de ordem; rename sem fila | decidida |
 | 13 | Pipeline escalar como modelo de referência | decidida |
+| 15 | Dispatch do bundle tudo ou nada | decidida |

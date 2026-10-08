@@ -140,6 +140,80 @@ Como não existe cópia de valor no commit (o registrador físico simplesmente p
 
 Estruturas usadas: [PRF unificado](#prf-unificado) · [Mapping Table](#mapping-table) · [Free List](#free-list) · [Pending Target Return Queue](#pending-target-return-queue) · [ROB Entry](#rob-entry)
 
+#### Interface com o ROB externo (decisão 14)
+
+O módulo de rename **não guarda fila de ordem**. O [ROB](#rob-entry) é um módulo à parte e é o único dono da ordem de programa: o rename é uma tabela passiva de tags que reage a comandos (alocar, promover, liberar, restaurar no flush). A [Pending Target Return Queue](#pending-target-return-queue) deixa de existir como fila dentro do rename: ela é o campo `old_tag` das entradas do ROB.
+
+> [!NOTE]
+> Os nomes de sinais abaixo são a proposta inicial da interface; o README de `rtl/rename/` e o RTL devem segui-los. Se um nome mudar, atualizar aqui na mesma alteração.
+
+**Dispatch** (rename → ROB, no mesmo ciclo da alocação):
+
+| Sinal | Sentido (do rename) | Significado |
+|---|---|---|
+| `dispatch_valid` | entrada | há uma instrução tentando entrar |
+| `rs1`, `rs2`, `rd`, `writes_rd` | entrada | registradores arquiteturais e se a instrução escreve `rd` |
+| `rob_ready` | entrada | o ROB tem entrada livre para a instrução |
+| `dispatch_ready` | saída | o rename aceita: há tag livre, ou a instrução não precisa de tag |
+| `src_ready`, `src1_data`, `src2_data`, `src1_tag`, `src2_tag` | saída | resolução das fontes, feita **antes** da alocação de `rd` |
+| `dst_tag` | saída | tag nova alocada para `rd` |
+| `old_tag` | saída | `map[rd]` de **antes** da alocação |
+
+A transferência acontece quando `dispatch_valid && dispatch_ready && rob_ready` e a instrução escreve registrador (`writes_rd && rd != 0`). O `rob_ready` entra no rename para que ele **nunca aloque uma tag que o ROB recusou**: sem isso a tag vazaria e o `dispatch_ready` acabaria travando.
+
+`old_tag` só pode ser capturada nesse ciclo: na mesma borda em que é lida, `map[rd]` é sobrescrito com `dst_tag`, e depois disso o valor antigo não existe mais em nenhum lugar do rename. O ROB deve guardá-lo na entrada, junto com `dst_tag`.
+
+**Commit** (ROB → rename, em ordem de programa):
+
+| Sinal | Sentido (do rename) | Significado |
+|---|---|---|
+| `commit_valid` | entrada | o ROB retira uma instrução **com destino** neste ciclo |
+| `commit_rd` | entrada | registrador arquitetural atualizado |
+| `commit_tag` | entrada | tag que passa a `AR` e entra no `committed_map` |
+| `commit_old_tag` | entrada | tag substituída, que volta para `FREE` |
+
+O ROB marca cada entrada com `has_dest = writes_rd && rd != 0`, calculado no dispatch com a mesma condição da alocação. Entradas sem destino (stores, desvios, escritas em `x0`) são retiradas pelo ROB sem nenhum comando ao rename. O rename não tem `commit_ready`: aceita sempre o comando de commit.
+
+**Writeback** (inalterado): `wb_valid`, `wb_tag` e `wb_data` preenchem `value[wb_tag]` e levam o estado a `RB_VALID`. O ROB observa o mesmo writeback para marcar a própria entrada como `finished`; quem decide se o head pode retirar é o ROB, não mais o estado da tag.
+
+**Bypass do writeback no dispatch**: um writeback no mesmo ciclo do dispatch é visível para as fontes. Se `wb_valid && wb_tag == src*_tag`, a fonte sai com `src_ready = 1` e `src*_data = wb_data`, embora `value[wb_tag]` só seja escrito na borda. Sem isso, a instrução sairia com `src_ready = 0` e perderia o broadcast do produtor, que acontece nesse mesmo ciclo, antes de ela entrar na reservation station: ficaria esperando a tag para sempre. A tag 0 (`x0`) não participa do bypass. Custo: um comparador de `TAG_W` bits por par (porta de leitura, porta de writeback) e um mux de `XLEN` bits por porta de leitura.
+
+**Flush**: descarta os escritores especulativos e restaura o `map` a partir do `committed_map`; os estados voltam a `FREE`, exceto as tags arquiteturais. O ROB esvazia a própria fila. O controle do pipeline deve cancelar os writebacks das instruções descartadas, pois uma tag pode ser reutilizada.
+
+Um commit no mesmo ciclo do flush não é especulativo (é a instrução mais antiga, já terminada) e é aplicado junto com a restauração: `commit_tag` passa a `AR`, `commit_old_tag` volta para a Free List e `map[commit_rd]` recebe `commit_tag`. Como `committed_map` só é atualizado na borda, a restauração do `map` precisa aplicar esse commit por cima da cópia; caso contrário, `map[commit_rd]` apontaria para `commit_old_tag`, que acabou de ser liberada. Depois do flush a Free List tem sempre `ENTRIES - 32` tags.
+
+#### Bundle de largura `W` (decisões 2, 3 e 15)
+
+As tabelas acima descrevem um slot. Com largura `W` (3 no núcleo), cada sinal por instrução vira um vetor indexado pelo slot `k = 0..W-1`, em ordem de programa (slot 0 é a mais antiga do bundle). O handshake continua único para o bundle.
+
+**Dispatch** (o que muda):
+
+| Sinal | Sentido (do rename) | Significado |
+|---|---|---|
+| `dispatch_valid` | entrada | há um bundle tentando entrar |
+| `slot_valid[k]` | entrada | o slot `k` tem instrução (um bundle pode vir incompleto, por exemplo após um desvio tomado) |
+| `rs1[k]`, `rs2[k]`, `rd[k]`, `writes_rd[k]` | entrada | como no caso de um slot |
+| `rs1_dep[k]`, `rs2_dep[k]`, `rd_dep[k]` | entrada | vindos do [[Decode]]: one-hot de `W` bits; o bit `i` (`i < k`) indica que o slot `i` é o escritor mais próximo daquele registrador dentro do bundle; zero se nenhum |
+| `rob_ready` | entrada | o ROB tem entradas para todos os slots válidos |
+| `dispatch_ready` | saída | há tags livres para todos os slots que alocam |
+| `src_ready[k]`, `src1_data[k]`, `src2_data[k]`, `src1_tag[k]`, `src2_tag[k]`, `dst_tag[k]`, `old_tag[k]` | saída | como no caso de um slot, por slot |
+
+O Decode calcula as dependências já levando em conta a validade do produtor (`slot_valid[i] && writes_rd[i] && rd[i] != 0`); o rename não compara números de registrador (decisão 3).
+
+- **Tudo ou nada** (decisão 15): o bundle entra quando `dispatch_valid && dispatch_ready && rob_ready`. Um slot `k` aloca tag se `slot_valid[k] && writes_rd[k] && rd[k] != 0`; `dispatch_ready` exige que a Free List tenha pelo menos tantas tags quanto slots que alocam.
+- **Alocação**: as tags saem da Free List em ordem de slot. O slot `k` recebe a tag seguinte às dos slots anteriores que alocam.
+- **Fonte encadeada**: se `rs1_dep[k]` tem o bit `i`, então `src1_tag[k] = dst_tag[i]` e `src_ready[k][0] = 0`, sem ler a Mapping Table nem o banco (o produtor ainda não executou). O bypass do writeback vale só para fontes lidas da Mapping Table. Idem para `rs2`.
+- **`old_tag` encadeado**: se `rd_dep[k]` tem o bit `i`, então `old_tag[k] = dst_tag[i]` (escrita do mesmo `rd` dentro do bundle, WAW); senão `old_tag[k] = map[rd[k]]`.
+- **Escrita da Mapping Table**: todas as alocações do bundle na mesma borda; se dois slots escrevem o mesmo `rd`, vale o de maior `k`.
+
+**Commit**: até `W` instruções por ciclo. `commit_valid[k]`, `commit_rd[k]`, `commit_tag[k]` e `commit_old_tag[k]` em ordem de programa (slot 0 é a mais antiga). Cada `commit_old_tag[k]` volta para a Free List em ordem; na `committed_map`, se dois commits do ciclo têm o mesmo `commit_rd`, vale o de maior `k`. No ciclo do flush, todos os commits do ciclo são aplicados por cima da restauração, na mesma ordem.
+
+**Writeback**: uma porta `(wb_valid, wb_tag, wb_data)` por resultado que pode chegar no mesmo ciclo; o bypass compara cada fonte lida da Mapping Table com todas as portas. **Em aberto**: o número de portas de writeback, que depende das unidades funcionais ([[Execute]]).
+
+**Em aberto**: como o valor retirado chega à verificação final (decisão 13). Hoje o módulo expõe `commit_data`; com o ROB externo, as opções são uma porta de leitura `commit_tag → commit_data` no rename ou outro caminho de leitura do `value[]`. Não decidido.
+
+Esta decisão vale para o PRF e para o RRF, que têm a mesma fila de ordem. Na variante [ROB-based](#register-rename-como-parte-do-rob) o ROB já é o banco de renomeação e a pergunta não existe. Qual variante o núcleo usa continua em aberto.
+
 ---
 
 ## Estruturas
@@ -179,6 +253,8 @@ Usada em: [RRF separado](#register-rename-como-estrutura-separada)
 
 Uma entrada do **Reorder Buffer**. Guarda o destino arquitetural (`rd`), a tag do destino renomeado, os bits `valid` / `finished` / `exception` e os metadata da instrução (PC, predição de desvio, dados/endereço de store, causa de exceção). Quando o rename é parte do ROB, a entrada também armazena o valor do resultado.
 
+No [PRF](#pooled-register-file-prf) com ROB externo, a entrada guarda ainda `old_tag` (a tag substituída, devolvida ao rename no commit) e `has_dest` (a instrução alocou tag). Veja [Interface com o ROB externo](#interface-com-o-rob-externo-decisão-14).
+
 A posição no ROB preserva a ordem do programa; somente a entrada em `head` pode fazer commit.
 
 ![ROB Entry](https://github.com/SoaresDavidson/superscalar-riscv/blob/main/docs/desenho_caminho_dados/register_rename_structures/rob_entry.drawio.svg)
@@ -211,6 +287,8 @@ Usada em: [RRF separado](#register-rename-como-estrutura-separada) · [PRF](#poo
 ### Pending Target Return Queue
 
 Fila circular dos registradores físicos que já foram **substituídos** por um novo mapeamento na Mapping Table, mas cuja instrução substituta ainda não fez commit. Enquanto isso o registrador antigo ainda representa o estado arquitetural e não pode ser reutilizado. No commit da instrução substituta, o registrador antigo sai desta fila e entra na [Free List](#free-list).
+
+Com o ROB como módulo à parte (decisão 14), esta fila não é uma estrutura do rename: ela é o campo `old_tag` das entradas do [ROB](#rob-entry), e o ROB a devolve ao rename em `commit_old_tag`.
 
 Usada em: [PRF](#pooled-register-file-prf)
 
