@@ -2,19 +2,30 @@
 
 Decisões de projeto do núcleo superescalar, organizadas pelo que a arquitetura **RISC-V** impõe ou facilita. Cada decisão traz o fato da ISA que a motiva, a escolha feita e o estado atual (**decidida** ou **em aberto**).
 
+> **Base da ISA (reunião de alinhamento):** o núcleo é **RV64I**, sem multiplicador, sem divisor e sem a extensão C. Os **dados** (registradores, PC, endereços) têm **64 bits** (`XLEN = 64`); as **instruções** têm **32 bits**, nos mesmos seis formatos do RV32 e com 32 registradores (5 bits por especificador). A largura da instrução é independente da largura do dado.
+
 A ISA foi projetada para ser fácil de implementar em pipelines largos: codificação de tamanho fixo, campos de registrador em posição fixa, ausência de flags de condição, ausência de delay slots e no máximo um registrador de destino por instrução. Boa parte das decisões abaixo é consequência direta disso.
 
 ---
 
-## 1. Subconjunto da ISA: RV32IM, sem extensão C
+## 1. Subconjunto da ISA: RV64I, sem multiplicador e sem extensão C
 
-**Estado: decidida.**
+**Estado: decidida (revisada na reunião de alinhamento).**
 
-O núcleo implementa **RV32I + M** (multiplicação), o mesmo subconjunto do [RV32I-pipeline](https://github.com/SoaresDavidson/RV32I-pipeline).
+O núcleo implementa **RV64I**, sem a extensão M (sem `mul`/`mulh`/`div`/`rem`) e sem a extensão C. A versão anterior desta decisão era RV32IM; a mudança para 64 bits e a retirada da multiplicação foram decididas em reunião.
+
+**Instrução x dado — a distinção que motivava confusão:**
+
+| | Largura | Serve para |
+|---|---|---|
+| **Instrução** | 32 bits, fixa, alinhada a 4 bytes | identificar a operação e **quais** registradores usar (5 bits por especificador → 32 registradores) |
+| **Dado** (`XLEN`) | 64 bits | o **conteúdo** de cada registrador, o PC, os endereços e os imediatos estendidos |
+
+São independentes: a instrução não cresce porque o dado é de 64 bits, pois ela só carrega o número do registrador (0 a 31), não o valor dentro dele. É o RV64I padrão.
+
+**O que o RV64 acrescenta ao RV32I:** as instruções `W` (`addw`, `subw`, `sllw`, `srlw`, `sraw` e as formas com imediato), que operam nos 32 bits baixos e estendem o sinal para 64; os acessos `ld`, `sd` e `lwu`; e deslocamentos com `shamt` de 6 bits.
 
 A extensão **C** (instruções comprimidas de 16 bits) fica **fora do escopo**. Com ela, uma instrução pode começar em qualquer endereço múltiplo de 2 e atravessar a fronteira do bundle de busca, o que obriga o [[Fetch]] a realinhar e o [[Decode]] a expandir antes de decodificar. Sem C, toda instrução tem 32 bits e o bundle de `N` instruções é um bloco alinhado de `4N` bytes — a memória de instruções entrega `N` palavras por ciclo sem lógica de realinhamento.
-
-Divisão (`div`, `divu`, `rem`, `remu`) faz parte de M, mas fica para depois: não é pipelinável de forma simples e exigiria uma unidade bloqueante de latência variável.
 
 ## 2. Largura do núcleo: 3
 
@@ -64,7 +75,7 @@ Consequência: **não existe renomeação de flags** nem dependência implícita
 
 **Estado: decidida (imposta pela ISA).**
 
-Nenhuma instrução de RV32IM escreve mais de um registrador. Logo o [[Register-Rename]] aloca **no máximo um** registrador físico por instrução e o ROB guarda **um** mapeamento antigo por entrada. Stores, branches e `fence` não alocam nada.
+Nenhuma instrução de RV64I escreve mais de um registrador. Logo o [[Register-Rename]] aloca **no máximo um** registrador físico por instrução e o ROB guarda **um** mapeamento antigo por entrada. Stores, branches e `fence` não alocam nada.
 
 A única exceção prática são pares `mulh`/`mul` (ou `mulhu`/`mul`) com os mesmos operandos, que a especificação recomenda fundir para obter os 64 bits do produto de uma vez. **Em aberto**: implementar essa fusão no [[Decode]] ou tratar como duas instruções independentes.
 
@@ -88,7 +99,7 @@ Loads e stores usam um único modo de endereçamento: `rs1 + imm12`. A AGU é um
 
 Acessos **desalinhados**: a ISA permite ao hardware suportar ou gerar exceção. Decisão: **gerar exceção de desalinhamento**, como no pipeline escalar. Suporte em hardware exigiria dividir o acesso em dois e complicaria a fila de stores.
 
-Ordem de bytes: **little-endian**, única obrigatória em RV32.
+Ordem de bytes: **little-endian**, como no RISC-V.
 
 ## 9. Modelo de memória e `fence`
 
@@ -111,15 +122,15 @@ CSRs mínimos para isso (Zicsr): `mepc`, `mcause`, `mtvec`, `mtval`. **Em aberto
 
 Instruções que alteram estado de controle (`csrrw`, `ecall`, `fence.i`, `mret`) são **serializantes**: executam apenas quando são a instrução mais antiga em voo, com o pipeline drenado.
 
-## 11. Extensão M: reaproveitar o multiplicador pipelined
+## 11. Extensão M
 
-**Estado: decidida.**
+**Estado: cancelada (reunião de alinhamento).** O núcleo é RV64I, sem multiplicação (decisão 1). Não há unidade MUL no Execute, e o `MulPipelined32Bits` do pipeline escalar não é reaproveitado — ele é de 32 bits e não serviria para `XLEN = 64` de qualquer modo. Texto original mantido como histórico:
 
-`mul`, `mulh`, `mulhu`, `mulhsu` vão para o `MulPipelined32Bits` do pipeline escalar, que já aceita uma operação nova por ciclo com latência maior que 1. O [[Issue]] precisa apenas saber a latência para acordar os dependentes no ciclo certo. Uma única unidade MUL para a largura 3, já que multiplicações são minoria.
+> `mul`, `mulh`, `mulhu`, `mulhsu` iriam para o `MulPipelined32Bits` do pipeline escalar. Uma única unidade MUL para a largura 3.
 
 ## 12. Execução em ordem x fora de ordem
 
-**Estado: em aberto — decisão principal do projeto.**
+**Estado: decidida (reunião de alinhamento).** O núcleo é **fora de ordem**. O [[Register-Rename]] (variante PRF), o ROB externo e o dispatch de bundle já seguem esse modelo. A tabela e os critérios abaixo ficam como registro da análise que levou à decisão.
 
 Superescalar e fora de ordem são escolhas independentes: o núcleo pode buscar e emitir várias instruções por ciclo mantendo a ordem estrita do programa. A ISA não força nenhuma das duas — mas as decisões 4, 5 e 6 acima (sem flags, `x0`, um destino por instrução) tornam a renomeação em RISC-V mais barata do que em outras arquiteturas, o que pesa a favor do fora de ordem.
 
@@ -143,9 +154,9 @@ Critérios para decidir:
 
 ## 13. Verificação contra o pipeline escalar
 
-**Estado: decidida.**
+**Estado: em aberto (reaberta na reunião).** O RV32I-pipeline não serve mais como referência direta: ele é RV32I e este núcleo é RV64I, então os binários não são os mesmos. É preciso um **modelo de referência RV64I** (por exemplo, um simulador de ISA em software, ou Spike) cujo estado arquitetural final seja comparado ao do núcleo. A definição desse modelo fica pendente. Texto original mantido como histórico:
 
-O RV32I-pipeline vira **modelo de referência**: os mesmos binários (`testBenchs/binarios/`) rodam nos dois núcleos e o estado arquitetural final (banco de registradores e memória) precisa ser idêntico. Como a ISA define exatamente esse estado, a comparação é objetiva e pega qualquer erro de ordenação, renomeação ou recuperação de especulação.
+> O RV32I-pipeline viraria modelo de referência: os mesmos binários rodariam nos dois núcleos e o estado arquitetural final precisaria ser idêntico.
 
 ## 14. Dono da fila de ordem: ROB externo
 
@@ -172,18 +183,18 @@ O bundle de até `W` instruções entra no rename inteiro ou não entra. Se as t
 
 | # | Decisão | Estado |
 |---|---|---|
-| 1 | RV32IM, sem C, sem divisão inicialmente | decidida |
+| 1 | RV64I, sem M, sem C; instrução de 32 bits, dado de 64 bits | decidida |
 | 2 | Largura 3, parametrizável | decidida |
 | 3 | Decode paralelo por campos fixos; comparadores do bundle no decode | decidida |
 | 4 | Sem renomeação de flags | imposta pela ISA |
 | 5 | `x0` não aloca nem lê do banco | imposta pela ISA |
-| 6 | Um destino físico por instrução; fusão `mulh`/`mul` | em aberto (fusão) |
+| 6 | Um destino físico por instrução | imposta pela ISA |
 | 7 | RAS por convenção de `x1`/`x5`; `jal` resolvido no decode | decidida |
 | 8 | AGU = somador; desalinhado gera exceção; little-endian | decidida |
 | 9 | Tratamento de `fence` / `fence.i` | em aberto |
 | 10 | Exceções precisas; CSRs mínimos; serialização | em parte |
-| 11 | Reaproveitar `MulPipelined32Bits` | decidida |
-| 12 | Em ordem x fora de ordem | **em aberto** |
+| 11 | Extensão M | cancelada (sem multiplicador) |
+| 12 | Fora de ordem | decidida |
 | 14 | ROB externo é dono da fila de ordem; rename sem fila | decidida |
-| 13 | Pipeline escalar como modelo de referência | decidida |
+| 13 | Modelo de referência de verificação | **em aberto** (precisa de modelo RV64I) |
 | 15 | Dispatch do bundle tudo ou nada | decidida |
