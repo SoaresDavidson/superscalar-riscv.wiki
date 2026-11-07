@@ -2,7 +2,7 @@
 
 Mapeia os registradores arquiteturais em registradores renomeados para eliminar as dependências falsas (WAR e WAW) causadas pela reciclagem de registradores. Com isso, instruções independentes podem executar em qualquer ordem.
 
-> Etapa que **só existe se o núcleo for fora de ordem** — decisão ainda em aberto, ver [[Decisoes-de-Projeto]]. O despacho das instruções para as filas está em [[Dispatch]].
+> Etapa que **só existe se o núcleo for fora de ordem**, e por decisão 12 o núcleo **é** fora de ordem, com a variante **PRF unificado** — ver [[Decisoes-de-Projeto]]. O despacho das instruções para as filas está em [[Dispatch]]. O módulo implementado é o `rtl/rename/PRFRename.sv`; as outras duas variantes descritas abaixo ficam como registro da análise.
 
 Termos usados nesta página (XLEN, tag, commit, allocate, WB, metadata, registrador físico / arquitetural / renomeado) estão explicados na [legenda de termos](#legenda-de-termos) no fim da página.
 
@@ -212,7 +212,11 @@ O Decode calcula as dependências já levando em conta a validade do produtor (`
 
 **Em aberto**: como o valor retirado chega à verificação final (decisão 13). Hoje o módulo expõe `commit_data`; com o ROB externo, as opções são uma porta de leitura `commit_tag → commit_data` no rename ou outro caminho de leitura do `value[]`. Não decidido.
 
-Esta decisão vale para o PRF e para o RRF, que têm a mesma fila de ordem. Na variante [ROB-based](#register-rename-como-parte-do-rob) o ROB já é o banco de renomeação e a pergunta não existe. Qual variante o núcleo usa continua em aberto.
+Esta decisão vale para o PRF e para o RRF, que têm a mesma fila de ordem. Na variante [ROB-based](#register-rename-como-parte-do-rob) o ROB já é o banco de renomeação e a pergunta não existe. A variante que o núcleo usa é o **PRF unificado** (decisão 12).
+
+**Formato das dependências, confirmado contra o Decode implementado:** as três máscaras `rs1_dep`, `rs2_dep` e `rd_dep` são one-hot de `W` bits e vêm prontas do [[Decode]] (portas `out_dep_rs1`, `out_dep_rs2`, `out_dep_rd`). O `rd_dep` não é opcional: é dele que sai o `old_tag` no caso WAW dentro do bundle. Sem ele, dois escritores do mesmo registrador no mesmo bundle devolvem o mesmo `commit_old_tag`, aquela tag entra duas vezes na Free List e a intermediária vaza — falha silenciosa até a Free List esvaziar.
+
+**`WB_N` = 3**, com as 3 FUs decididas (uma ALU, uma Branch Unit, uma AGU): a ALU escreve no PRF, a Branch Unit escreve (o link do `jalr`) e o retorno do load vem do [[Memory]]. A **AGU não escreve no PRF** — a resposta dela é um endereço. O default do módulo é `WB_N = 1`, então o valor precisa ser passado na instanciação.
 
 ---
 
@@ -220,7 +224,7 @@ Esta decisão vale para o PRF e para o RRF, que têm a mesma fila de ordem. Na v
 
 ### Mapping Table
 
-Tabela com uma entrada por registrador arquitetural (32 no RV32I). Para cada um guarda se ele está renomeado e, se sim, a tag para onde foi renomeado. Lida no dispatch (`rs1`, `rs2`) e escrita quando um novo destino é alocado (`rd`).
+Tabela com uma entrada por registrador arquitetural (32 no RV64I — o número de registradores não mudou com `XLEN`, só a largura de cada um). Para cada um guarda se ele está renomeado e, se sim, a tag para onde foi renomeado. Lida no dispatch (`rs1`, `rs2`) e escrita quando um novo destino é alocado (`rd`).
 
 - `Renamed = 0`: ler o ARF;
 - `Renamed = 1`: usar a tag para ler o RRF (ou o ROB / PRF, conforme a implementação).
