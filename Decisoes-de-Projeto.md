@@ -172,10 +172,11 @@ O ROB é um módulo à parte e o único dono da ordem de programa. O módulo de 
 
 **Estado: decidida.**
 
-O bundle de até `W` instruções entra no rename inteiro ou não entra. Se as tags livres não bastam para todos os slots que escrevem registrador, ou se o ROB não tem entradas para todos os slots válidos, o bundle inteiro espera; não há aceitação parcial de um prefixo.
+O bundle de até `W` instruções entra no rename inteiro ou não entra. Se as tags livres não bastam para todos os slots que escrevem registrador, ou se o ROB ou a Reservation Station não têm entradas para todos os slots válidos, o bundle inteiro espera; não há aceitação parcial de um prefixo.
 
 - **Motivo**: um único `dispatch_ready` para o bundle. Com aceitação parcial, o Decode precisaria reapresentar os slots restantes deslocados para o slot 0, e as dependências calculadas para o bundle original deixariam de valer.
 - **Custo**: com poucas tags livres, um bundle cujo primeiro slot caberia fica parado. Só pesa quando a Free List está quase vazia.
+- **Reservation Station**: o rename recebe um único `rs_ready` para o bundle. Como esse bit é calculado (uma RS centralizada ou uma contagem por tipo de unidade funcional) depende da organização das RS, que segue em aberto em [[Home]].
 
 ---
 

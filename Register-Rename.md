@@ -154,12 +154,13 @@ O módulo de rename **não guarda fila de ordem**. O [ROB](#rob-entry) é um mó
 | `dispatch_valid` | entrada | há uma instrução tentando entrar |
 | `rs1`, `rs2`, `rd`, `writes_rd` | entrada | registradores arquiteturais e se a instrução escreve `rd` |
 | `rob_ready` | entrada | o ROB tem entrada livre para a instrução |
+| `rs_ready` | entrada | a Reservation Station tem entrada livre para a instrução |
 | `dispatch_ready` | saída | o rename aceita: há tag livre, ou a instrução não precisa de tag |
 | `src_ready`, `src1_data`, `src2_data`, `src1_tag`, `src2_tag` | saída | resolução das fontes, feita **antes** da alocação de `rd` |
 | `dst_tag` | saída | tag nova alocada para `rd` |
 | `old_tag` | saída | `map[rd]` de **antes** da alocação |
 
-A transferência acontece quando `dispatch_valid && dispatch_ready && rob_ready` e a instrução escreve registrador (`writes_rd && rd != 0`). O `rob_ready` entra no rename para que ele **nunca aloque uma tag que o ROB recusou**: sem isso a tag vazaria e o `dispatch_ready` acabaria travando.
+A transferência acontece quando `dispatch_valid && dispatch_ready && rob_ready && rs_ready` e a instrução escreve registrador (`writes_rd && rd != 0`). `rob_ready` e `rs_ready` entram no rename para que ele **nunca aloque uma tag que o ROB ou a Reservation Station recusou**: sem isso a tag vazaria e o `dispatch_ready` acabaria travando.
 
 `old_tag` só pode ser capturada nesse ciclo: na mesma borda em que é lida, `map[rd]` é sobrescrito com `dst_tag`, e depois disso o valor antigo não existe mais em nenhum lugar do rename. O ROB deve guardá-lo na entrada, junto com `dst_tag`.
 
@@ -195,12 +196,13 @@ As tabelas acima descrevem um slot. Com largura `W` (3 no núcleo), cada sinal p
 | `rs1[k]`, `rs2[k]`, `rd[k]`, `writes_rd[k]` | entrada | como no caso de um slot |
 | `rs1_dep[k]`, `rs2_dep[k]`, `rd_dep[k]` | entrada | vindos do [[Decode]]: one-hot de `W` bits; o bit `i` (`i < k`) indica que o slot `i` é o escritor mais próximo daquele registrador dentro do bundle; zero se nenhum |
 | `rob_ready` | entrada | o ROB tem entradas para todos os slots válidos |
+| `rs_ready` | entrada | a Reservation Station aceita todos os slots válidos; o [[Dispatch]] calcula esse bit único a partir das RS |
 | `dispatch_ready` | saída | há tags livres para todos os slots que alocam |
 | `src_ready[k]`, `src1_data[k]`, `src2_data[k]`, `src1_tag[k]`, `src2_tag[k]`, `dst_tag[k]`, `old_tag[k]` | saída | como no caso de um slot, por slot |
 
 O Decode calcula as dependências já levando em conta a validade do produtor (`slot_valid[i] && writes_rd[i] && rd[i] != 0`); o rename não compara números de registrador (decisão 3).
 
-- **Tudo ou nada** (decisão 15): o bundle entra quando `dispatch_valid && dispatch_ready && rob_ready`. Um slot `k` aloca tag se `slot_valid[k] && writes_rd[k] && rd[k] != 0`; `dispatch_ready` exige que a Free List tenha pelo menos tantas tags quanto slots que alocam.
+- **Tudo ou nada** (decisão 15): o bundle entra quando `dispatch_valid && dispatch_ready && rob_ready && rs_ready`. Um slot `k` aloca tag se `slot_valid[k] && writes_rd[k] && rd[k] != 0`; `dispatch_ready` exige que a Free List tenha pelo menos tantas tags quanto slots que alocam.
 - **Alocação**: as tags saem da Free List em ordem de slot. O slot `k` recebe a tag seguinte às dos slots anteriores que alocam.
 - **Fonte encadeada**: se `rs1_dep[k]` tem o bit `i`, então `src1_tag[k] = dst_tag[i]` e `src_ready[k][0] = 0`, sem ler a Mapping Table nem o banco (o produtor ainda não executou). O bypass do writeback vale só para fontes lidas da Mapping Table. Idem para `rs2`.
 - **`old_tag` encadeado**: se `rd_dep[k]` tem o bit `i`, então `old_tag[k] = dst_tag[i]` (escrita do mesmo `rd` dentro do bundle, WAW); senão `old_tag[k] = map[rd[k]]`.
