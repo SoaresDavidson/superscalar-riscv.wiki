@@ -156,7 +156,7 @@ O módulo de rename **não guarda fila de ordem**. O [ROB](#rob-entry) é um mó
 | `rob_ready` | entrada | o ROB tem entrada livre para a instrução |
 | `rs_ready` | entrada | a Reservation Station tem entrada livre para a instrução |
 | `dispatch_ready` | saída | o rename aceita: há tag livre, ou a instrução não precisa de tag |
-| `src_ready`, `src1_data`, `src2_data`, `src1_tag`, `src2_tag` | saída | resolução das fontes, feita **antes** da alocação de `rd` |
+| `src_ready`, `src1_tag`, `src2_tag` | saída | resolução das fontes, feita **antes** da alocação de `rd`; só tag e pronto, sem valor |
 | `dst_tag` | saída | tag nova alocada para `rd` |
 | `old_tag` | saída | `map[rd]` de **antes** da alocação |
 
@@ -177,9 +177,9 @@ O ROB marca cada entrada com `has_dest = writes_rd && rd != 0`, calculado no dis
 
 **Writeback** (inalterado): `wb_valid`, `wb_tag` e `wb_data` preenchem `value[wb_tag]` e levam o estado a `RB_VALID`. O ROB observa o mesmo writeback para marcar a própria entrada como `finished`; quem decide se o head pode retirar é o ROB, não mais o estado da tag.
 
-**Bypass do writeback no dispatch**: um writeback no mesmo ciclo do dispatch é visível para as fontes. Se `wb_valid && wb_tag == src*_tag`, a fonte sai com `src_ready = 1` e `src*_data = wb_data`, embora `value[wb_tag]` só seja escrito na borda. Sem isso, a instrução sairia com `src_ready = 0` e perderia o broadcast do produtor, que acontece nesse mesmo ciclo, antes de ela entrar na reservation station: ficaria esperando a tag para sempre. A tag 0 (`x0`) não participa do bypass. Custo: um comparador de `TAG_W` bits por par (porta de leitura, porta de writeback) e um mux de `XLEN` bits por porta de leitura.
+**Bypass do writeback no dispatch**: um writeback no mesmo ciclo do dispatch é visível para as fontes. Se `wb_valid && wb_tag == src*_tag`, a fonte sai com `src_ready = 1`, embora `value[wb_tag]` só seja escrito na borda. Sem isso, a instrução sairia com `src_ready = 0` e perderia o broadcast do produtor, que acontece nesse mesmo ciclo, antes de ela entrar na reservation station: ficaria esperando a tag para sempre. A tag 0 (`x0`) não participa do bypass. Custo: um comparador de `TAG_W` bits por par (fonte, porta de writeback) no dispatch, mais um comparador e um mux de `XLEN` bits por par (porta `read_tag`, porta de writeback).
 
-**Leitura `tag → valor`**: `READ_N` portas (padrão 6) independentes do dispatch e sem handshake. `read_tag[r]` (entrada) seleciona a tag; `read_data[r]` (saída, combinacional) devolve `value[read_tag[r]]` e `read_valid[r]` (saída) indica que o valor existe: estado `RB_VALID` ou `AR`. Um writeback no mesmo ciclo é repassado como no dispatch (`wb_tag[p] == read_tag[r]` dá `read_valid[r] = 1` e `read_data[r] = wb_data[p]`), e a tag 0 não participa do bypass. **Em aberto**: quem consome essas portas e quantas são necessárias; `READ_N = 6` corresponde a duas fontes por slot com `W = 3`.
+**Leitura `tag → valor`**: `READ_N` portas (padrão 6) independentes do dispatch e sem handshake. `read_tag[r]` (entrada) seleciona a tag; `read_data[r]` (saída, combinacional) devolve `value[read_tag[r]]` e `read_valid[r]` (saída) indica que o valor existe: estado `RB_VALID` ou `AR`. Um writeback no mesmo ciclo é repassado como no dispatch (`wb_tag[p] == read_tag[r]` dá `read_valid[r] = 1` e `read_data[r] = wb_data[p]`), e a tag 0 não participa do bypass. O dispatch não lê valores: o valor de uma fonte pronta é lido por essas portas, com `read_tag = src*_tag`. **Em aberto**: quantas portas são necessárias; `READ_N = 6` corresponde a duas fontes por slot com `W = 3`.
 
 **Flush**: descarta os escritores especulativos e restaura o `map` a partir do `committed_map`; os estados voltam a `FREE`, exceto as tags arquiteturais. O ROB esvazia a própria fila. O controle do pipeline deve cancelar os writebacks das instruções descartadas, pois uma tag pode ser reutilizada.
 
@@ -200,7 +200,7 @@ As tabelas acima descrevem um slot. Com largura `W` (3 no núcleo), cada sinal p
 | `rob_ready` | entrada | o ROB tem entradas para todos os slots válidos |
 | `rs_ready` | entrada | a Reservation Station aceita todos os slots válidos; o [[Dispatch]] calcula esse bit único a partir das RS |
 | `dispatch_ready` | saída | há tags livres para todos os slots que alocam |
-| `src_ready[k]`, `src1_data[k]`, `src2_data[k]`, `src1_tag[k]`, `src2_tag[k]`, `dst_tag[k]`, `old_tag[k]` | saída | como no caso de um slot, por slot |
+| `src_ready[k]`, `src1_tag[k]`, `src2_tag[k]`, `dst_tag[k]`, `old_tag[k]` | saída | como no caso de um slot, por slot |
 
 O Decode calcula as dependências já levando em conta a validade do produtor (`slot_valid[i] && writes_rd[i] && rd[i] != 0`); o rename não compara números de registrador (decisão 3).
 

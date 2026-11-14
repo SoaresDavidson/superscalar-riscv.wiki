@@ -178,6 +178,16 @@ O bundle de até `W` instruções entra no rename inteiro ou não entra. Se as t
 - **Custo**: com poucas tags livres, um bundle cujo primeiro slot caberia fica parado. Só pesa quando a Free List está quase vazia.
 - **Reservation Station**: o rename recebe um único `rs_ready` para o bundle. Como esse bit é calculado (uma RS centralizada ou uma contagem por tipo de unidade funcional) depende da organização das RS, que segue em aberto em [[Home]].
 
+## 16. Valor do operando lido no issue, não no dispatch
+
+**Estado: decidida** (vale para o rename PRF; a escolha da variante de rename segue em aberto).
+
+O dispatch devolve para cada fonte só `src*_tag` e `src_ready`. O valor não sai do rename nesse ciclo: quem precisa dele (o issue) lê `value[tag]` pelas portas `read_tag -> read_data` do [[Register-Rename]]. O bypass do writeback continua no `src_ready` do dispatch, para a instrução não perder o broadcast do ciclo.
+
+- **Motivo**: sintetizado em sky130 a 25 ns, o caminho `rs` -> mapa -> `value[]` -> bypass -> `src*_data` era o crítico, e as 6 portas de dados do dispatch somavam-se às 6 portas `read_tag` (12 muxes 64:1 de 64 bits sobre flip-flops).
+- **Custo**: a Reservation Station não captura o valor no dispatch; operandos prontos são lidos no issue, o que pede portas de leitura no caminho do issue. A página [[Dispatch]] descreve a captura de valor na RS como no livro; neste projeto a RS guarda tag e ready.
+- **Em aberto**: quantas portas de leitura (`READ_N`) e em que ciclo o issue as usa.
+
 ---
 
 ## Resumo
@@ -197,5 +207,6 @@ O bundle de até `W` instruções entra no rename inteiro ou não entra. Se as t
 | 11 | Extensão M | cancelada (sem multiplicador) |
 | 12 | Fora de ordem | decidida |
 | 14 | ROB externo é dono da fila de ordem; rename sem fila | decidida |
+| 16 | Valor do operando lido no issue; dispatch só devolve tag e ready | decidida |
 | 13 | Modelo de referência de verificação | **em aberto** (precisa de modelo RV64I) |
 | 15 | Dispatch do bundle tudo ou nada | decidida |
