@@ -20,7 +20,9 @@ Garantir que cada instrução só avance para a Reservation Station quando todos
 5. Rotear instrução
 > 1 e 2 só precisam existir caso as instruções sejam executadas fora de ordem
 
-buffer de entrada e buffer de saída a serem detalhados
+**Dispatch Buffer (buffer de entrada):** FIFO de bundles entre o [[Decode]] e o dispatch, implementada por `PipeFifo` (`rtl/buffer/`). Cada entrada é um bundle inteiro (`uop_t[WIDTH]` e as máscaras de dependência intra-bundle), o que preserva a saída tudo ou nada da decisão 15. Back-pressure: dispatch sem recurso (ROB, RS ou tag) para de consumir, a FIFO enche, e o Decode para. O flush é provisório; ver [[Pipeline-Control]].
+
+O buffer de saída (entre o dispatch e as Reservation Stations) é a própria RS, cuja organização segue em aberto.
 
 ## Dispatch
 <img width="512" height="353" alt="image" src="https://github.com/user-attachments/assets/b222def0-2bd4-4a54-9496-cd0b91fba2fd" />
@@ -295,6 +297,8 @@ A alocação ocorre em três passos:
 ---
 
 ## Valor e Tag na Reservation Station
+
+> **Neste projeto** (decisão 16): o rename PRF devolve só `src*_tag` e `src_ready`. A RS guarda tag e ready, e o valor de um operando pronto é lido no issue por `read_tag -> read_data`. O texto desta seção segue o livro, em que a RS captura o valor no dispatch.
 
 Para cada registrador fonte, o dispatch precisa determinar se o valor do operando já está disponível.
 
