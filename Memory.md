@@ -81,7 +81,7 @@ Um acesso à memória passa por três etapas, uma por estágio (Shen & Lipasti, 
 `endereço = src1 + imm`, em `XLEN` bits, único modo de endereçamento do RV64I (decisão 8). A AGU também detecta acesso desalinhado e gera a exceção (`CAUSE_LOAD_MISALIGNED` ou `CAUSE_STORE_MISALIGNED`). Detalhes em [[Execute]].
 
 - Um load pode ir para a AGU assim que `src1` está pronto.
-- Um store precisa de `src1` (endereço) e `src2` (dado). O dado do store não passa pela AGU: o store é dividido em STA e STD ([Emissão fora de ordem](#o-que-isso-exige-do-projeto), item 3).
+- Um store precisa de `src1` (endereço) e `src2` (dado). Na etapa 1, a AGU repassa o dado por `agu_store_data`; na etapa 2, o dado deixa de passar pela AGU (STA/STD). Ver [Emissão fora de ordem](#o-que-isso-exige-do-projeto), item 3.
 
 #### Tradução pela TLB (não implementada)
 
@@ -172,8 +172,12 @@ A solução do livro (fig. 5.36) é especular:
 
 1. **Alocação no dispatch, em ordem de programa.** Com emissão fora de ordem, os stores chegam ao Memory fora de ordem, mas o store buffer precisa continuar em ordem de programa. Por isso cada store reserva a sua entrada no store buffer, e cada load a sua entrada no load buffer, já no [[Dispatch]], e carrega o índice dela (no P6, o *MOB ID*). Store buffer ou load buffer cheio para o dispatch (back-pressure).
 2. **Cor do store (*store coloring*, P6).** Cada load guarda o índice do último store alocado antes dele. Na busca associativa, o load compara só com os stores da cabeça do store buffer até essa cor, que são os mais antigos que ele, e ignora os mais novos.
-3. **Store dividido em STA e STD (decidido, método do Intel P6).** O Decode transforma cada store em duas uops. O endereço (*store address*, STA) sai pela AGU e é escrito na entrada reservada do store buffer; o dado (*store data*, STD) sai da RS direto para a mesma entrada, sem passar pela AGU. Cada uma sai quando o seu operando fica pronto. A entrada ganha um bit de endereço pronto e outro de dado pronto, e o ROB só faz commit do store com as duas metades terminadas. Resolve a pendência 2 do [[Execute]] sem mudar a resposta da AGU. Em aberto: como o STD avisa o ROB que terminou (por exemplo, um `fu_resp_t` com `wr_en = 0` vindo do Memory, o que pede mais uma porta em `ROB_N` ou divide uma porta existente).
-4. **Load que encontra um store mais antigo com endereço igual e dado ainda não pronto** não pode fazer forwarding: espera no load buffer até o dado chegar.
+3. **Dado do store: em duas etapas.**
+   - **Etapa 1 (implementar primeiro): dado junto com o endereço.** O store é uma uop e ocupa uma entrada na `rs_mem`, que só o emite com `src1` e `src2` prontos. A AGU calcula o endereço e repassa o `src2` (o dado) por uma porta própria, `agu_store_data`, sem mudar o `fu_resp_t`. O store buffer recebe endereço e dado numa escrita só, e o ROB recebe uma resposta só, como hoje. Custo: 64 flip-flops a mais no registrador de saída da AGU.
+   - **Medir:** contar nos testes quantas violações (item 5) acontecem.
+   - **Etapa 2 (se as violações pesarem): STA/STD, como no Intel P6, separado no Dispatch.** O Decode continua gerando uma uop por store; o [[Dispatch]] cria duas entradas de RS. O endereço (*store address*, STA) sai pela AGU quando `src1` fica pronto; o dado (*store data*, STD) sai da RS direto para a entrada reservada do store buffer quando `src2` fica pronto. A entrada do store buffer ganha os bits `addr_ready` e `data_ready`, e a entrada do ROB ganha `addr_done` e `data_done`: o commit só acontece com as duas metades prontas. O ganho é que o endereço fica conhecido mais cedo, e um load que conflita com o store passa a esperar o dado em vez de virar violação. A passagem da etapa 1 para a 2 muda só a RS, o ROB e as escritas do store buffer; o resto do Memory fica igual.
+   - Separar o store em duas uops já no Decode (como o P6 faz) foi descartado: com bundle de largura fixa, um bundle com store passaria a ter mais uops que slots, e cada store ocuparia dois slots de rename, dispatch e commit.
+4. **Load que encontra um store mais antigo com endereço igual e dado ainda não pronto** não pode fazer forwarding: espera no load buffer até o dado chegar. Só acontece na etapa 2 do item 3; na etapa 1, endereço e dado chegam juntos.
 5. **Recuperação de uma violação.** O load que leu valor velho precisa ser executado de novo junto com tudo que veio depois. Hoje o ROB (`retire_team`) só faz flush por desvio mal previsto e por exceção (que vai para o `mtvec`). Falta um tipo de flush que recomece a busca no PC do próprio load, sem trap.
 6. **Flush.** As entradas mais novas que a instrução do flush saem do load buffer e da parte *finished* do store buffer; a parte *completed* fica.
 

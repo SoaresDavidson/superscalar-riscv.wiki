@@ -116,9 +116,12 @@ Cada FU tem testbench unitário autoverificável em `tb/unit/<fu>_tb.sv`, escrit
    [[Branch-Prediction]]. Os campos existem no `fu_req_t`, mas o `uop_t` não
    tem equivalente e não há de onde preenchê-los. Bloqueia a Branch Unit.
 2. **Dado do store** até o [[Memory]]. A AGU recebe `src2` e hoje o ignora.
-   **Decidido** em [[Memory]] (emissão fora de ordem, item 3): o store é
-   dividido em STA (endereço, pela AGU) e STD (dado, da RS direto para o store
-   buffer), como no Intel P6. A AGU continua ignorando `src2`.
+   **Decidido** em [[Memory]] (emissão fora de ordem, item 3), em duas etapas.
+   Etapa 1: a AGU repassa `src2` por uma porta nova, `agu_store_data`, junto
+   com o endereço; o `fu_resp_t` não muda. Etapa 2, só se as violações
+   medidas pesarem: o Dispatch separa o store em STA (endereço, pela AGU) e STD
+   (dado, da RS direto para o store buffer), como no Intel P6, e a AGU volta a
+   ignorar `src2`.
 3. **`PRF_ENTRIES`**, e portanto `TAG_W`. Hoje só existe o default 64 do
    `PRFRename`. Bloqueia o [[Dispatch]], que monta o `fu_req_t`.
 4. **Quem atribui `age`.** Se for o índice do ROB, quem atribui é o
