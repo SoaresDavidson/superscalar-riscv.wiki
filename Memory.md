@@ -22,7 +22,8 @@ Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques
 - [Otimizações da unidade de memória](#otimizações-da-unidade-de-memória)
   - [Load bypassing](#load-bypassing)
   - [Load forwarding](#load-forwarding)
-  - [Emissão fora de ordem (opcional)](#emissão-fora-de-ordem-opcional)
+  - [Emissão fora de ordem](#emissão-fora-de-ordem)
+    - [O que isso exige do projeto](#o-que-isso-exige-do-projeto)
   - [Outras](#outras)
     - [Mais banda](#mais-banda)
     - [Cache não bloqueante](#cache-não-bloqueante)
@@ -80,7 +81,7 @@ Um acesso à memória passa por três etapas, uma por estágio (Shen & Lipasti, 
 `endereço = src1 + imm`, em `XLEN` bits, único modo de endereçamento do RV64I (decisão 8). A AGU também detecta acesso desalinhado e gera a exceção (`CAUSE_LOAD_MISALIGNED` ou `CAUSE_STORE_MISALIGNED`). Detalhes em [[Execute]].
 
 - Um load pode ir para a AGU assim que `src1` está pronto.
-- Um store precisa de `src1` (endereço) e `src2` (dado). O caminho do dado do store até o Memory ainda está em aberto ([[Execute]], pendência 2).
+- Um store precisa de `src1` (endereço) e `src2` (dado). O dado do store não passa pela AGU: o store é dividido em STA e STD ([Emissão fora de ordem](#o-que-isso-exige-do-projeto), item 3).
 
 #### Tradução pela TLB (não implementada)
 
@@ -105,7 +106,7 @@ Atenção à nomenclatura: Hennessy & Patterson chamam de *upper level* o nível
 
 Executar todos os loads e stores em ordem garante a correção, mas serializa trechos independentes (o exemplo DAXPY, Shen & Lipasti 5.3.2). Como os stores escrevem a memória em ordem de programa, as dependências WAR e WAW entre acessos já ficam respeitadas e **só a RAW (store seguido de load no mesmo endereço) precisa de tratamento**. As técnicas abaixo deixam o load sair antes sem violar a RAW.
 
-A organização de referência é a do livro (fig. 5.33): uma RS compartilhada por loads e stores que emite em ordem, uma unidade de store, uma unidade de load e o store buffer. Com emissão em ordem, todo store mais antigo que o load já está no store buffer quando o load executa.
+A organização de referência é a do livro (fig. 5.33): uma RS compartilhada por loads e stores que emite em ordem, uma unidade de store, uma unidade de load e o store buffer. Com emissão em ordem, todo store mais antigo que o load já está no store buffer quando o load executa. Este núcleo emite fora de ordem, o que exige o mecanismo da seção [Emissão fora de ordem](#emissão-fora-de-ordem).
 
 ### Load bypassing
 
@@ -154,7 +155,9 @@ flowchart TD
     N --> O["I1 escreve na cache quando a porta está livre"]
 ```
 
-### Emissão fora de ordem (opcional)
+### Emissão fora de ordem
+
+**Decisão: o núcleo emite loads e stores fora de ordem.** A emissão em ordem da organização de referência fica só como ponto de partida da explicação.
 
 Com a RS emitindo em ordem, um store parado (esperando o dado, por exemplo) segura loads que não dependem dele. Emitir loads e stores fora de ordem resolve isso, mas cria outro problema: quando o load executa, alguns stores mais antigos podem ainda estar na RS ou na AGU, sem endereço calculado, e a busca no store buffer não os enxerga.
 
@@ -165,7 +168,14 @@ A solução do livro (fig. 5.36) é especular:
 - Se houver match, o load leu um valor velho: ele e todas as instruções mais novas são descartados e executados de novo.
 - Para reduzir esses descartes, usa-se predição de dependência de memória (Moshovos, 1998; *store sets*, Chrysos e Emer, 1998).
 
-Neste núcleo, isso é opcional. A versão com emissão em ordem é a base.
+#### O que isso exige do projeto
+
+1. **Alocação no dispatch, em ordem de programa.** Com emissão fora de ordem, os stores chegam ao Memory fora de ordem, mas o store buffer precisa continuar em ordem de programa. Por isso cada store reserva a sua entrada no store buffer, e cada load a sua entrada no load buffer, já no [[Dispatch]], e carrega o índice dela (no P6, o *MOB ID*). Store buffer ou load buffer cheio para o dispatch (back-pressure).
+2. **Cor do store (*store coloring*, P6).** Cada load guarda o índice do último store alocado antes dele. Na busca associativa, o load compara só com os stores da cabeça do store buffer até essa cor, que são os mais antigos que ele, e ignora os mais novos.
+3. **Store dividido em STA e STD (decidido, método do Intel P6).** O Decode transforma cada store em duas uops. O endereço (*store address*, STA) sai pela AGU e é escrito na entrada reservada do store buffer; o dado (*store data*, STD) sai da RS direto para a mesma entrada, sem passar pela AGU. Cada uma sai quando o seu operando fica pronto. A entrada ganha um bit de endereço pronto e outro de dado pronto, e o ROB só faz commit do store com as duas metades terminadas. Resolve a pendência 2 do [[Execute]] sem mudar a resposta da AGU. Em aberto: como o STD avisa o ROB que terminou (por exemplo, um `fu_resp_t` com `wr_en = 0` vindo do Memory, o que pede mais uma porta em `ROB_N` ou divide uma porta existente).
+4. **Load que encontra um store mais antigo com endereço igual e dado ainda não pronto** não pode fazer forwarding: espera no load buffer até o dado chegar.
+5. **Recuperação de uma violação.** O load que leu valor velho precisa ser executado de novo junto com tudo que veio depois. Hoje o ROB (`retire_team`) só faz flush por desvio mal previsto e por exceção (que vai para o `mtvec`). Falta um tipo de flush que recomece a busca no PC do próprio load, sem trap.
+6. **Flush.** As entradas mais novas que a instrução do flush saem do load buffer e da parte *finished* do store buffer; a parte *completed* fica.
 
 ### Outras
 
@@ -190,7 +200,7 @@ Uma tabela indexada pelo PC do load guarda o último endereço e o *stride* (dif
 
 ![Caminho de dados — pipeline de acesso à memória](https://github.com/SoaresDavidson/superscalar-riscv/blob/main/docs/desenho_caminho_dados/memory_datapath/memory.drawio.svg)
 
-Linhas tracejadas: não implementado (TLB) ou opcional (finished load buffer, missed load queue). Fonte editável: `docs/desenho_caminho_dados/memory_datapath/memory.drawio`.
+Linhas tracejadas: não implementado (TLB) ou opcional (missed load queue). O finished load buffer aparece tracejado e marcado como opcional, mas com a emissão fora de ordem ele passa a ser necessário. Fonte editável: `docs/desenho_caminho_dados/memory_datapath/memory.drawio`.
 
 ---
 
