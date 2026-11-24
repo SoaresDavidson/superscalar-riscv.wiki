@@ -204,7 +204,7 @@ Uma tabela indexada pelo PC do load guarda o último endereço e o *stride* (dif
 
 ![Caminho de dados — pipeline de acesso à memória](https://github.com/SoaresDavidson/superscalar-riscv/blob/main/docs/desenho_caminho_dados/memory_datapath/memory.drawio.svg)
 
-Linhas tracejadas: não implementado (TLB) ou opcional (missed load queue). O finished load buffer aparece tracejado e marcado como opcional, mas com a emissão fora de ordem ele passa a ser necessário. Fonte editável: `docs/desenho_caminho_dados/memory_datapath/memory.drawio`.
+Linhas tracejadas: não implementado (TLB) ou opcional (missed load queue). Fonte editável: `docs/desenho_caminho_dados/memory_datapath/memory.drawio`.
 
 ---
 
