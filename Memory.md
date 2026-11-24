@@ -113,6 +113,27 @@ Os loads têm uma fila equivalente, o **load buffer**. O *finished load buffer* 
 | 4 | **Finished** | o load leu o dado, da cache ou por forwarding, e devolveu `lsu_resp` | guarda o endereço e o tamanho lidos, para a checagem de violação |
 | 5 | volta a **Livre** | o ROB faz commit do load (`ld_commit`), em ordem; o `head` avança | |
 
+**O que cada entrada guarda.** O load buffer não guarda o dado lido, que vai direto para o PRF. Guarda o necessário para conferir depois se esse dado estava certo.
+
+| Campo | Para que serve |
+|---|---|
+| `state` | livre, reservada, esperando ou finished |
+| `addr` | endereço lido, preenchido quando o load executa |
+| `size` (ou máscara de bytes) | bytes lidos, para checar sobreposição e não só igualdade de endereço |
+| `color` | índice do último store alocado antes do load: delimita a busca no store buffer |
+| `age` | posição em ordem de programa, para o flush |
+| `dst_tag`, `op` | só para loads esperando: tag de destino, tamanho e sinal, para tentar de novo e devolver o `lsu_resp` certo (proposta) |
+| motivo da espera | só para loads esperando: qual store ou qual miss o load aguarda, para saber quando acordar (proposta) |
+
+**Trabalhos do load buffer:**
+
+1. **Detectar violação de ordem de memória** (o principal). No commit de cada store, endereço e tamanho do store são comparados com todas as entradas *finished*; havendo sobreposição, o ROB faz flush e o Fetch recomeça em `pc_store + 4` (item 5 de [Emissão fora de ordem](#o-que-isso-exige-do-projeto)).
+2. **Manter a ordem de programa dos loads.** Aloca no dispatch, pelo `tail`, e libera em ordem no `ld_commit`, pelo `head`. Cheio, para o dispatch: o tamanho do load buffer limita quantos loads ficam em voo.
+3. **Segurar loads que não puderam terminar**: store mais antigo com o mesmo endereço e dado ainda não pronto (etapa 2), cobertura parcial de bytes (`SB` seguido de `LD`) ou cache miss. O load espera na entrada e é tentado de novo quando o motivo some, como no LB do P6. **Em aberto:** a alternativa mais simples, a do livro (5.3.3), é devolver o load para a `rs_mem` e emiti-lo de novo; aí o estado *esperando* e os campos `dst_tag`/`op` deixam de ser necessários.
+4. **Ser limpo no flush**: toda entrada sem commit é liberada.
+
+O que ele não faz: não fornece dado (quem faz forwarding é o store buffer) e não escreve na memória. No P6, o LB também vigia escritas de outros processadores (*snoop*); aqui não é preciso, porque há um só núcleo e não há dispositivos mapeados em memória.
+
 Diferenças em relação ao store buffer:
 
 - Não guarda dado: o valor já foi para o PRF. Guarda só o necessário para detectar violação.
