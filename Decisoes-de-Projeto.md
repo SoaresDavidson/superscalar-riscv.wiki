@@ -196,7 +196,7 @@ Loads e stores saem da `rs_mem` fora de ordem, em vez da emissão em ordem da or
 
 - **Alocação no dispatch, em ordem de programa:** cada load reserva uma entrada no load buffer e cada store uma entrada no store buffer, e a uop carrega o índice. Buffer cheio para o dispatch.
 - **Cor do store (*store coloring*):** cada load guarda o índice do último store alocado antes dele e só compara o endereço com stores mais antigos.
-- **Load especulativo:** o load executa sem esperar stores mais antigos de endereço desconhecido e vai para o finished load buffer. No commit de cada store, o endereço é comparado com esses loads; se houver match, o load e todas as instruções mais novas são descartados e executados de novo.
+- **Load especulativo:** o load executa sem esperar stores mais antigos de endereço desconhecido e fica no load buffer no estado *finished* (o *finished load buffer* do livro é o mesmo load buffer). No commit de cada store, o endereço é comparado com esses loads; se houver match, o load e todas as instruções mais novas são descartados e executados de novo.
 - **Load bypassing e load forwarding** a partir do store buffer.
 - **Dado do store, em duas etapas:**
   1. O store é uma uop e uma entrada de RS, e só sai com `src1` e `src2` prontos. A AGU repassa o dado por uma porta nova, `agu_store_data`; o `fu_resp_t` não muda.
@@ -205,7 +205,7 @@ Loads e stores saem da `rs_mem` fora de ordem, em vez da emissão em ordem da or
 - **Sem memória virtual:** não há TLB; o endereço da AGU já é físico.
 
 - **Motivo**: loads costumam abrir cadeias de dependência; executá-los cedo adianta as instruções que dependem deles.
-- **Custo**: load buffer, store buffer e finished load buffer com busca associativa, e um tipo de flush que o ROB ainda não tem.
+- **Custo**: load buffer e store buffer com busca associativa, e um tipo de flush que o ROB ainda não tem.
 - **Em aberto**:
   - o flush de violação no `retire_team`, que hoje só faz flush por desvio e por exceção. Com o flush total do núcleo, a proposta é: o store faz commit, o ROB descarta tudo atrás dele e o Fetch recomeça em `pc_do_store + 4`, sem trap. Flush seletivo, recomeçando no PC do load, fica para quando houver flush por idade;
   - forwarding entre store e load de tamanhos diferentes (`SB` seguido de `LD`);

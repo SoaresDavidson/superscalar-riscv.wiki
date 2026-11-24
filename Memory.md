@@ -13,6 +13,8 @@ Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques
 - [Trabalhos da unidade de memória](#trabalhos-da-unidade-de-memória)
   - [Load escreve no rename ou no ROB](#load-escreve-no-rename-ou-no-rob)
   - [Buffer de stores (FIFO)](#buffer-de-stores-fifo)
+    - [Ciclo de vida de uma entrada](#ciclo-de-vida-de-uma-entrada)
+    - [Load buffer](#load-buffer)
     - [Dá prioridade ao load](#dá-prioridade-ao-load)
   - [Dependências](#dependências)
     - [AGU para gerar endereços de memória](#agu-para-gerar-endereços-de-memória)
@@ -66,7 +68,58 @@ Enquanto isso, o store fica numa fila em ordem de programa, o store buffer, divi
 - Numa exceção, a parte *completed* precisa ser escrita na memória antes do trap.
 - A proposta da decisão 9 (ainda em aberto) é que `fence` espere o store buffer esvaziar antes de deixar as instruções seguintes avançarem.
 
-Estados de um store, do dispatch até a memória: *issued* (na AGU), *finished*, *completed* e *retired*.
+#### Ciclo de vida de uma entrada
+
+O store buffer guarda os stores que **ainda não escreveram na memória**, e não os que ainda não executaram. Executar (calcular o endereço e ter o dado) acontece cedo, fora de ordem e de forma especulativa; escrever na cache só acontece depois do commit, em ordem. O store mora no store buffer entre esses dois eventos. Como nenhum store ali dentro gravou na cache ainda, o load precisa consultar o store buffer: lendo só a cache, pegaria o valor velho.
+
+Com a emissão fora de ordem (decisão 17), a entrada é reservada no dispatch, como no Intel P6. Por isso existe o estado *reservada*, que a versão em ordem do livro (5.3.3) não tem: lá o store só entra no store buffer depois de executar.
+
+| # | Estado | Como entra | O que a entrada tem | O load enxerga? | Num flush |
+|---|---|---|---|---|---|
+| 1 | **Livre** | | nada | não | |
+| 2 | **Reservada** | o [[Dispatch]] aloca a entrada no `tail`, em ordem de programa | só o lugar, sem endereço nem dado | não dá para comparar: o load especula que não há conflito, e o load buffer confere depois | liberada se o store for mais novo que o flush |
+| 3 | **Finished** (especulativa) | o store executa: a AGU escreve endereço e dado (etapa 1 do item 3 de [Emissão fora de ordem](#o-que-isso-exige-do-projeto)) | endereço, dado e tamanho | sim: compara e pode fazer forwarding | liberada se o store for mais novo que o flush |
+| 4 | **Completed** | o ROB faz commit do store (`st_commit`) | o mesmo, agora estado arquitetural | sim | **fica**: o store já é oficial |
+| 5 | **Retired** (volta a livre) | a entrada do `head` escreve na cache quando a porta está livre; o `head` avança | | | |
+
+Na fila, em ordem de programa:
+
+```
+head                                                       tail
+ [ completed ][ completed ][ finished ][ reservada ][ finished ][ livre ]
+   ↑ sai para a cache       (fora de ordem: uma pode executar antes da outra)
+```
+
+- As entradas *completed* ficam sempre no começo, perto do `head`, porque o commit é em ordem. A fronteira entre *completed* e o resto pode ser um ponteiro.
+- Depois vêm *finished* e *reservada* misturadas, porque a execução é fora de ordem. Essa diferença precisa de um bit por entrada (endereço e dado prontos).
+
+**Ponteiros:**
+
+- `head` aponta para a entrada mais antiga ainda na fila: o próximo store a escrever na cache. Avança a cada store *retired*.
+- `tail` aponta para a primeira entrada livre, uma posição depois do store mais novo: onde o próximo store será alocado. Avança a cada alocação no dispatch.
+- As entradas válidas vão de `head` até `tail - 1`, dando a volta.
+- Com `head == tail` a fila pode estar vazia ou cheia. Os índices ganham um bit de volta, que troca a cada volta completa: vazia quando o bit é igual, cheia quando é diferente. Fila cheia para o dispatch.
+- A cor de um load é o `tail - 1` no momento em que ele passa pelo dispatch.
+
+#### Load buffer
+
+Os loads têm uma fila equivalente, o **load buffer**. O *finished load buffer* do livro (fig. 5.36) é essa mesma estrutura, vista na fase em que o load já executou; o P6 chama tudo de LB. Cada load reserva a sua entrada no [[Dispatch]], em ordem de programa (decisão 17).
+
+| # | Estado | Como entra | Para que serve |
+|---|---|---|---|
+| 1 | **Livre** | | |
+| 2 | **Reservada** | o [[Dispatch]] aloca a entrada no `tail`, em ordem; o load guarda o índice dela e a cor | o load ainda não executou |
+| 3 | **Esperando** | o load executou mas não pôde terminar: store mais antigo com o mesmo endereço e sem dado (etapa 2), cobertura parcial de bytes, ou cache miss | o load é emitido de novo quando o bloqueio some, como no LB do P6 |
+| 4 | **Finished** | o load leu o dado, da cache ou por forwarding, e devolveu `lsu_resp` | guarda o endereço e o tamanho lidos, para a checagem de violação |
+| 5 | volta a **Livre** | o ROB faz commit do load (`ld_commit`), em ordem; o `head` avança | |
+
+Diferenças em relação ao store buffer:
+
+- Não guarda dado: o valor já foi para o PRF. Guarda só o necessário para detectar violação.
+- Não tem fase *completed*: a entrada acaba no commit, porque o load não escreve na memória.
+- Num flush, todas as entradas que não fizeram commit são liberadas.
+
+**Checagem de violação.** Quando um store faz commit, ele está na cabeça do ROB, e todo load mais antigo que ele já fez commit e saiu do load buffer. Então todos os loads ainda no load buffer são mais novos que o store, e a busca não precisa filtrar por idade nem por cor: há violação se alguma entrada *finished* tem sobreposição de bytes com o store. Entradas *reservadas* não contam: esses loads ainda não leram e vão encontrar o store quando lerem (no store buffer ou na cache).
 
 #### Dá prioridade ao load
 
@@ -163,7 +216,7 @@ Com a RS emitindo em ordem, um store parado (esperando o dado, por exemplo) segu
 
 A solução do livro (fig. 5.36) é especular:
 
-- O load executa supondo que não há conflito com esses stores e vai para um **finished load buffer** até o commit.
+- O load executa supondo que não há conflito com esses stores e fica num **finished load buffer** até o commit. Neste núcleo é o próprio [load buffer](#load-buffer), no estado *finished*.
 - No commit de cada store, o endereço dele é comparado com os loads do finished load buffer.
 - Se houver match, o load leu um valor velho: ele e todas as instruções mais novas são descartados e executados de novo.
 - Para reduzir esses descartes, usa-se predição de dependência de memória (Moshovos, 1998; *store sets*, Chrysos e Emer, 1998).

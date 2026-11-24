@@ -14,7 +14,8 @@ Siglas e termos usados na wiki, nos READMEs e no código. Em ordem alfabética d
 | **Bundle** | | Grupo de até `W` instruções que andam juntas por um estágio no mesmo ciclo. |
 | **CDB** | Common Data Bus | Barramento que leva `(tag, valor)` de uma unidade funcional para o PRF e para as RS. No código: `wb_valid`/`wb_tag`/`wb_data`. |
 | **D-cache / I-cache** | Data / Instruction cache | Cache de dados (loads e stores) e cache de instruções (Fetch). |
-| **Finished load buffer** | | Fila de loads já executados especulativamente, usada só com emissão fora de ordem de loads/stores. Ver [[Memory]]. |
+| **Finished load buffer** | | Nome do livro para os loads já executados especulativamente, esperando o commit. Neste núcleo é o próprio load buffer, no estado *finished*. Ver [[Memory]]. |
+| **Load buffer** (LB) | | Fila de loads em voo, alocada no dispatch em ordem de programa. Guarda endereço e tamanho de cada load executado, para detectar violações. Ver [[Memory]]. |
 | **Free List** | | Fila dos registradores físicos livres; o rename tira um dela para cada destino. |
 | **FU** | Functional Unit | Unidade funcional: ALU, Branch Unit ou AGU. |
 | **L1 / L2** | Level 1 / Level 2 | Níveis da hierarquia de cache. L1 é o mais próximo do núcleo, pequeno e rápido; L2 é maior e mais lento. |
