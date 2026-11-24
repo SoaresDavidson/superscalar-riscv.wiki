@@ -16,7 +16,7 @@ Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques
     - [Dá prioridade ao load](#dá-prioridade-ao-load)
   - [Dependências](#dependências)
     - [AGU para gerar endereços de memória](#agu-para-gerar-endereços-de-memória)
-    - [Tradução pela TLB (não implementada)](#tradução-pela-tlb-não-implementada)
+    - [Tradução pela TLB (não será implementada)](#tradução-pela-tlb-não-implementada)
     - [Acesso à memória](#acesso-à-memória)
       - [Cache e hierarquia](#cache-e-hierarquia)
 - [Otimizações da unidade de memória](#otimizações-da-unidade-de-memória)
