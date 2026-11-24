@@ -64,7 +64,7 @@ Enquanto isso, o store fica numa fila em ordem de programa, o store buffer, divi
 - O `st_commit` do ROB move o store de *finished* para *completed*. Isso é o *completion* do store.
 - Quando o store sai da fila e escreve na cache, ele foi *retired*.
 - Numa exceção, a parte *completed* precisa ser escrita na memória antes do trap.
-- Pela decisão 9, `fence` espera o store buffer esvaziar antes de deixar as instruções seguintes avançarem.
+- A proposta da decisão 9 (ainda em aberto) é que `fence` espere o store buffer esvaziar antes de deixar as instruções seguintes avançarem.
 
 Estados de um store, do dispatch até a memória: *issued* (na AGU), *finished*, *completed* e *retired*.
 
@@ -178,7 +178,13 @@ A solução do livro (fig. 5.36) é especular:
    - **Etapa 2 (se as violações pesarem): STA/STD, como no Intel P6, separado no Dispatch.** O Decode continua gerando uma uop por store; o [[Dispatch]] cria duas entradas de RS. O endereço (*store address*, STA) sai pela AGU quando `src1` fica pronto; o dado (*store data*, STD) sai da RS direto para a entrada reservada do store buffer quando `src2` fica pronto. A entrada do store buffer ganha os bits `addr_ready` e `data_ready`, e a entrada do ROB ganha `addr_done` e `data_done`: o commit só acontece com as duas metades prontas. O ganho é que o endereço fica conhecido mais cedo, e um load que conflita com o store passa a esperar o dado em vez de virar violação. A passagem da etapa 1 para a 2 muda só a RS, o ROB e as escritas do store buffer; o resto do Memory fica igual.
    - Separar o store em duas uops já no Decode (como o P6 faz) foi descartado: com bundle de largura fixa, um bundle com store passaria a ter mais uops que slots, e cada store ocuparia dois slots de rename, dispatch e commit.
 4. **Load que encontra um store mais antigo com endereço igual e dado ainda não pronto** não pode fazer forwarding: espera no load buffer até o dado chegar. Só acontece na etapa 2 do item 3; na etapa 1, endereço e dado chegam juntos.
-5. **Recuperação de uma violação.** O load que leu valor velho precisa ser executado de novo junto com tudo que veio depois. Hoje o ROB (`retire_team`) só faz flush por desvio mal previsto e por exceção (que vai para o `mtvec`). Falta um tipo de flush que recomece a busca no PC do próprio load, sem trap.
+5. **Recuperação de uma violação.** A checagem acontece no commit do store. O load com violação é mais novo que o store e o commit é em ordem, então ele nunca fez commit quando a violação é detectada. O flush do núcleo é total (descarta tudo que não fez commit), então a recuperação é:
+   1. o store faz commit normalmente e vai para a parte *completed* do store buffer, que o flush não toca;
+   2. no mesmo ciclo, o ROB descarta tudo o que está atrás do store;
+   3. o Fetch recomeça em `pc_do_store + 4`, a instrução seguinte ao store;
+   4. o load é buscado de novo e lê o valor certo, do store buffer ou da cache.
+
+   Recomeçar no PC do load estaria errado com flush total: as instruções entre o store e o load também são descartadas e seriam puladas. O ROB não precisa saber qual load falhou, só que algum falhou. Hoje o `retire_team` só faz flush por desvio mal previsto e por exceção (que vai para o `mtvec`); falta esse tipo de flush, sem trap. Depois, com flush seletivo por idade (o mesmo que a Branch Unit vai precisar), dá para descartar só o load e os mais novos e recomeçar no PC do load, sem refazer as instruções corretas entre os dois; isso exige guardar o PC do load no finished load buffer.
 6. **Flush.** As entradas mais novas que a instrução do flush saem do load buffer e da parte *finished* do store buffer; a parte *completed* fica.
 
 ### Outras

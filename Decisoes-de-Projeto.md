@@ -188,6 +188,32 @@ O dispatch devolve para cada fonte só `src*_tag` e `src_ready`. O valor não sa
 - **Custo**: a Reservation Station não captura o valor no dispatch; operandos prontos são lidos no issue, o que pede portas de leitura no caminho do issue. A página [[Dispatch]] descreve a captura de valor na RS como no livro; neste projeto a RS guarda tag e ready.
 - **Em aberto**: quantas portas de leitura (`READ_N`) e em que ciclo o issue as usa.
 
+## 17. Memória: loads e stores emitidos fora de ordem
+
+**Estado: decidida em parte.** Detalhes em [[Memory]], seção "Emissão fora de ordem".
+
+Loads e stores saem da `rs_mem` fora de ordem, em vez da emissão em ordem da organização de referência do livro (Shen & Lipasti, fig. 5.33). Um store parado esperando o dado deixa de segurar os loads que não dependem dele. O mecanismo segue o livro (fig. 5.36) e o MOB do Intel P6 (Shen & Lipasti, 7.6):
+
+- **Alocação no dispatch, em ordem de programa:** cada load reserva uma entrada no load buffer e cada store uma entrada no store buffer, e a uop carrega o índice. Buffer cheio para o dispatch.
+- **Cor do store (*store coloring*):** cada load guarda o índice do último store alocado antes dele e só compara o endereço com stores mais antigos.
+- **Load especulativo:** o load executa sem esperar stores mais antigos de endereço desconhecido e vai para o finished load buffer. No commit de cada store, o endereço é comparado com esses loads; se houver match, o load e todas as instruções mais novas são descartados e executados de novo.
+- **Load bypassing e load forwarding** a partir do store buffer.
+- **Dado do store, em duas etapas:**
+  1. O store é uma uop e uma entrada de RS, e só sai com `src1` e `src2` prontos. A AGU repassa o dado por uma porta nova, `agu_store_data`; o `fu_resp_t` não muda.
+  2. Só se as violações medidas nos testes pesarem: o [[Dispatch]] separa o store em STA (endereço, pela AGU) e STD (dado, da RS direto para o store buffer), como no P6. O Decode continua gerando uma uop por store.
+- **Descartado:** separar o store em duas uops no Decode, porque um bundle com store teria mais uops que os `W` slots e cada store ocuparia dois slots de rename, dispatch e commit.
+- **Sem memória virtual:** não há TLB; o endereço da AGU já é físico.
+
+- **Motivo**: loads costumam abrir cadeias de dependência; executá-los cedo adianta as instruções que dependem deles.
+- **Custo**: load buffer, store buffer e finished load buffer com busca associativa, e um tipo de flush que o ROB ainda não tem.
+- **Em aberto**:
+  - o flush de violação no `retire_team`, que hoje só faz flush por desvio e por exceção. Com o flush total do núcleo, a proposta é: o store faz commit, o ROB descarta tudo atrás dele e o Fetch recomeça em `pc_do_store + 4`, sem trap. Flush seletivo, recomeçando no PC do load, fica para quando houver flush por idade;
+  - forwarding entre store e load de tamanhos diferentes (`SB` seguido de `LD`);
+  - na etapa 2, como o STD avisa o ROB que terminou;
+  - número de AGUs;
+  - se haverá cache de dados e de que tipo;
+  - o tratamento de `fence`, que continua na decisão 9.
+
 ---
 
 ## Resumo
@@ -210,3 +236,4 @@ O dispatch devolve para cada fonte só `src*_tag` e `src_ready`. O valor não sa
 | 16 | Valor do operando lido no issue; dispatch só devolve tag e ready | decidida |
 | 13 | Modelo de referência de verificação | **em aberto** (precisa de modelo RV64I) |
 | 15 | Dispatch do bundle tudo ou nada | decidida |
+| 17 | Loads e stores fora de ordem; alocação no dispatch; dado do store em duas etapas | em parte |
