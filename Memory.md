@@ -179,6 +179,15 @@ A cache de dados L1 é pequena e rápida, de 1 ciclo quando acerta. Uma falta bu
 
 Atenção à nomenclatura: Hennessy & Patterson chamam de *upper level* o nível perto do processador; Smith & Sohi (*The Microarchitecture of Superscalar Processors*) chamam esse mesmo nível de *lower level*. Nesta wiki, use "L1" ou "nível mais próximo do núcleo".
 
+**Neste núcleo, por enquanto, não há cache** (decisão 17): a memória de dados é um array simples, e todo acesso responde em latência fixa, como se fosse sempre um hit. Requisitos para trocar por uma cache depois sem reescrever o Memory:
+
+- **Uma porta de leitura e uma de escrita (1R1W).** Load e store não disputam acesso, então não é preciso árbitro de prioridade: o store *completed* do `head` grava no ciclo seguinte.
+- **Palavra de 64 bits com *byte enable* na escrita.** Uma máscara de 8 bits (`wstrb`), calculada de `addr[2:0]` e do tamanho, diz quais bytes mudam (`SB`, `SH`, `SW`, `SD`). A leitura devolve a palavra inteira; a extensão de sinal ou de zero escolhe os bytes. Little-endian (decisão 8).
+- **Interface com handshake** (`req_valid`/`req_ready` e `resp_valid`), sem o Memory contar ciclos fixos. Uma cache entra depois no mesmo lugar, com hit em 1 ciclo e miss em N.
+- **Conteúdo inicial** carregado com `$readmemh`.
+
+Sem cache, não existem hit e miss, missed load queue nem L2, e um load nunca espera por miss.
+
 ---
 
 ## Otimizações da unidade de memória

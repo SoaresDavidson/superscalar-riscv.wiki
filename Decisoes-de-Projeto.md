@@ -203,6 +203,7 @@ Loads e stores saem da `rs_mem` fora de ordem, em vez da emissão em ordem da or
   2. Só se as violações medidas nos testes pesarem: o [[Dispatch]] separa o store em STA (endereço, pela AGU) e STD (dado, da RS direto para o store buffer), como no P6. O Decode continua gerando uma uop por store.
 - **Descartado:** separar o store em duas uops no Decode, porque um bundle com store teria mais uops que os `W` slots e cada store ocuparia dois slots de rename, dispatch e commit.
 - **Sem memória virtual:** não há TLB; o endereço da AGU já é físico.
+- **Sem cache, por enquanto:** a memória de dados é um array simples, com uma porta de leitura e uma de escrita (1R1W), palavra de 64 bits com *byte enable* na escrita, conteúdo inicial por `$readmemh` e interface com handshake, para que uma cache possa entrar depois no mesmo lugar. Detalhes em [[Memory]], seção "Cache e hierarquia".
 
 - **Motivo**: loads costumam abrir cadeias de dependência; executá-los cedo adianta as instruções que dependem deles.
 - **Custo**: load buffer e store buffer com busca associativa, e um tipo de flush que o ROB ainda não tem.
@@ -211,7 +212,7 @@ Loads e stores saem da `rs_mem` fora de ordem, em vez da emissão em ordem da or
   - forwarding entre store e load de tamanhos diferentes (`SB` seguido de `LD`);
   - na etapa 2, como o STD avisa o ROB que terminou;
   - número de AGUs;
-  - se haverá cache de dados e de que tipo;
+  - o tipo de cache, quando a memória de dados simples for trocada por uma;
   - o tratamento de `fence`, que continua na decisão 9.
 
 ---
