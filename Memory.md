@@ -31,8 +31,9 @@ Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques
     - [Cache não bloqueante](#cache-não-bloqueante)
     - [Prefetching](#prefetching)
 - [Caminho de dados](#caminho-de-dados)
-- [A analisar](#a-analisar)
-  - [Quantas AGUs até o acesso à memória não virar gargalo](#quantas-agus-até-o-acesso-à-memória-não-virar-gargalo)
+- [Unidades e tamanhos](#unidades-e-tamanhos)
+  - [Duas AGUs: uma para load, outra para store](#duas-agus-uma-para-load-outra-para-store-decisão-17)
+  - [Tamanho dos buffers](#tamanho-dos-buffers-decisão-17)
 
 ---
 
@@ -307,18 +308,32 @@ Linhas tracejadas: não implementado (TLB) ou opcional (missed load queue). Font
 
 ---
 
-## A analisar
+## Unidades e tamanhos
 
-### Quantas AGUs até o acesso à memória não virar gargalo
+### Duas AGUs: uma para load, outra para store (decisão 17)
 
-Hoje o núcleo tem uma AGU, que gera um endereço por ciclo. Com largura 3, a média de instruções de memória por ciclo costuma ficar perto de 1, mas rajadas de loads esperam na RS.
+Como no P6, o núcleo tem uma AGU só para loads e outra só para stores. A `rs_mem` emite até um load e um store por ciclo.
 
-Nada na ISA ou nas decisões limita o número de AGUs. Cada AGU a mais custa:
+- A média de instruções de memória por ciclo, com largura 3, costuma ficar perto de 1; com uma AGU, rajadas de loads esperavam stores na RS e vice-versa.
+- Os stores entram no store buffer um por ciclo, e só uma busca associativa de load acontece por ciclo.
+- Só a AGU de store repassa o dado (`agu_store_data`, etapa 1). A AGU de load usa só `src1`.
 
-- 2 portas de leitura do PRF (hoje são 6 fixas, 2 por unidade funcional);
-- emissão de mais uma instrução por ciclo na `rs_mem`;
-- até mais um barramento de write-back no `completion` (`WB_N`), com mais um comparador de tag em cada entrada de todas as RS;
-- mais uma porta na cache de dados, ou bancos com tratamento de conflito;
-- mais um conjunto de comparadores no store buffer e a checagem entre acessos que saem no mesmo ciclo: um load precisa ver um store mais antigo que saiu na outra AGU e ainda não entrou no store buffer.
+Custos:
 
-Processadores reais costumam usar uma divisão assimétrica: o P6 tem uma unidade de load e uma de store. Uma opção para avaliar é 2 AGUs (uma para load, outra para store), que mantém um store por ciclo entrando no store buffer. **Em aberto.**
+- portas de leitura do PRF: mais 2 para a AGU de store (`src1` e `src2`); a AGU de load usa 1;
+- emissão de até 2 instruções por ciclo na `rs_mem` (um load e um store);
+- mais uma porta de resposta para o ROB (`ROB_N`), porque as duas AGUs respondem: a de store, para terminar o store e marcar violação; a de load, só com exceção de desalinhamento;
+- a memória de dados 1R1W já atende um load e um store por ciclo, sem disputa.
+
+**Load e store executando no mesmo ciclo.** Se o store e um load mais novo com o mesmo endereço executam no mesmo ciclo, nenhuma das duas buscas vê a outra: o store ainda não está *finished* no store buffer quando o load procura, e o load ainda não está *finished* no load buffer quando o store faz a checagem de violação. O erro passaria sem ser detectado. A checagem do store também precisa comparar com o load que executa no mesmo ciclo (um comparador a mais, entre as duas AGUs); havendo sobreposição e o load sendo mais novo, conta como violação.
+
+### Tamanho dos buffers (decisão 17)
+
+Valores do Intel P6 (Shen & Lipasti, 7.6), como parâmetros dos módulos:
+
+| Estrutura | Entradas | Parâmetro sugerido |
+|---|---|---|
+| Store buffer | 12 | `SB_ENTRIES = 12` |
+| Load buffer | 16 | `LB_ENTRIES = 16` |
+
+Buffer cheio para o dispatch. Como 12 não é potência de 2, os índices com bit de volta precisam de contagem módulo 12, e não do estouro natural do contador.
