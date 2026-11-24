@@ -217,7 +217,12 @@ Custos adicionais:
 1. A comparação tem que usar o endereço inteiro. Aqui um falso match produziria um valor errado.
 2. Vários stores podem ter o mesmo endereço do load. Um codificador de prioridade escolhe o mais novo entre os mais antigos que o load.
 3. O store buffer precisa de mais uma porta de leitura, para o forwarding não disputar com a escrita na cache.
-4. Neste núcleo, o store pode ter tamanho diferente do load (`SB` seguido de `LD`, por exemplo). É preciso decidir se o forwarding só vale quando o store cobre todos os bytes do load ou se o load espera nesses casos.
+4. **Tamanhos diferentes (decisão 17).** O store pode ter tamanho diferente do load (`SB` seguido de `LD`, por exemplo). O forwarding só acontece quando o store mais novo com match **cobre todos os bytes do load**. Em qualquer outra sobreposição (cobertura parcial, ou vários stores cobrindo pedaços), o load **espera o store sair do store buffer** e lê a memória:
+   - `match` = os bytes do load e do store se sobrepõem;
+   - `pode_forward` = os bytes do load estão contidos nos bytes do store mais novo com match;
+   - `match && !pode_forward` = o load espera.
+
+   Base na literatura: o forwarding exige detecção exata, senão gera "semantic incorrectness" (Shen & Lipasti, 5.3.3); o MOB do P6 checa endereço e tamanho para decidir se o load continua ou bloqueia, e o load bloqueado "will wait until the conflicting store has left the store buffer" (7.6); sem forwarding, o load fica retido "until all matching store-buffer entries are committed to the data cache" (Johnson, *Super-Scalar Processor Design*, 6.3). Forwarding por byte, montando o valor com pedaços de vários stores e da memória, é possível, mas custa comparação e mux por byte; não será feito.
 
 Ganho citado pelo livro: mais 1% a 4% sobre o bypassing.
 

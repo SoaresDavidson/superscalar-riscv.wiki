@@ -197,7 +197,7 @@ Loads e stores saem da `rs_mem` fora de ordem, em vez da emissão em ordem da or
 - **Alocação no dispatch, em ordem de programa:** cada load reserva uma entrada no load buffer e cada store uma entrada no store buffer, e a uop carrega o índice. Buffer cheio para o dispatch.
 - **Cor do store (*store coloring*):** cada load guarda o índice do último store alocado antes dele e só compara o endereço com stores mais antigos.
 - **Load especulativo:** o load executa sem esperar stores mais antigos de endereço desconhecido e fica no load buffer no estado *finished* (o *finished load buffer* do livro é o mesmo load buffer). Quando um store executa, o endereço dele é comparado com os loads *finished* mais novos que ele; se houver match, a entrada do store no ROB é marcada e, no commit do store, todas as instruções mais novas são descartadas e executadas de novo. A checagem não fica no commit, como no livro, porque o ROB faz commit de até `W` instruções por ciclo e o load com violação poderia fazer commit no mesmo ciclo que o store.
-- **Load bypassing e load forwarding** a partir do store buffer.
+- **Load bypassing e load forwarding** a partir do store buffer. O forwarding só acontece quando o store mais novo com match cobre todos os bytes do load; com cobertura parcial (`SB` seguido de `LD`, por exemplo) o load espera o store sair do store buffer, como no P6 (Shen & Lipasti, 7.6).
 - **Dado do store, em duas etapas:**
   1. O store é uma uop e uma entrada de RS, e só sai com `src1` e `src2` prontos. A AGU repassa o dado por uma porta nova, `agu_store_data`; o `fu_resp_t` não muda.
   2. Só se as violações medidas nos testes pesarem: o [[Dispatch]] separa o store em STA (endereço, pela AGU) e STD (dado, da RS direto para o store buffer), como no P6. O Decode continua gerando uma uop por store.
@@ -209,7 +209,6 @@ Loads e stores saem da `rs_mem` fora de ordem, em vez da emissão em ordem da or
 - **Custo**: load buffer e store buffer com busca associativa, e um tipo de flush que o ROB ainda não tem.
 - **Em aberto**:
   - o flush de violação no `retire_team`, que hoje só faz flush por desvio e por exceção. Com o flush total do núcleo, a proposta é: o store faz commit, o ROB descarta tudo atrás dele e o Fetch recomeça em `pc_do_store + 4`, sem trap. Flush seletivo, recomeçando no PC do load, fica para quando houver flush por idade;
-  - forwarding entre store e load de tamanhos diferentes (`SB` seguido de `LD`);
   - na etapa 2, como o STD avisa o ROB que terminou;
   - número de AGUs;
   - o tipo de cache, quando a memória de dados simples for trocada por uma;
