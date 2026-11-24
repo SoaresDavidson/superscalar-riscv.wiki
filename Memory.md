@@ -4,8 +4,208 @@ Trata loads e stores: cálculo de endereço, acesso à cache de dados e ordenaç
 
 ## Objetivo
 
-Atender os acessos à memória na largura do núcleo, respeitando as dependências entre loads e stores — que, diferente das dependências de registrador, só são conhecidas em tempo de execução.
+Atender os acessos à memória na largura do núcleo, respeitando as dependências entre loads e stores, que, ao contrário das dependências de registrador, só são conhecidas em tempo de execução.
+
+Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques*, págs. 262–279). Estado atual no código: a [AGU](Execute#agu) está implementada; o `core` já expõe as portas do Memory (`rtl/core/README.md`, seção Memory), mas o bloco em si ainda não existe.
+
+## Sumário
+
+- [Trabalhos da unidade de memória](#trabalhos-da-unidade-de-memória)
+  - [Load escreve no rename ou no ROB](#load-escreve-no-rename-ou-no-rob)
+  - [Buffer de stores (FIFO)](#buffer-de-stores-fifo)
+    - [Dá prioridade ao load](#dá-prioridade-ao-load)
+  - [Dependências](#dependências)
+    - [AGU para gerar endereços de memória](#agu-para-gerar-endereços-de-memória)
+    - [Tradução pela TLB (não implementada)](#tradução-pela-tlb-não-implementada)
+    - [Acesso à memória](#acesso-à-memória)
+      - [Cache e hierarquia](#cache-e-hierarquia)
+- [Otimizações da unidade de memória](#otimizações-da-unidade-de-memória)
+  - [Load bypassing](#load-bypassing)
+  - [Load forwarding](#load-forwarding)
+  - [Emissão fora de ordem (opcional)](#emissão-fora-de-ordem-opcional)
+  - [Outras](#outras)
+    - [Mais banda](#mais-banda)
+    - [Cache não bloqueante](#cache-não-bloqueante)
+    - [Prefetching](#prefetching)
+- [Caminho de dados](#caminho-de-dados)
+- [A analisar](#a-analisar)
+  - [Quantas AGUs até o acesso à memória não virar gargalo](#quantas-agus-até-o-acesso-à-memória-não-virar-gargalo)
 
 ---
 
-A documentação detalhada desta etapa será escrita pela equipe.
+## Trabalhos da unidade de memória
+
+### Load escreve no rename ou no ROB
+
+No livro, o load termina (*finish*) quando o dado sai da cache e é escrito no registrador renomeado ou na entrada do ROB. O registrador arquitetural só é atualizado no commit, na ordem do ROB.
+
+Neste núcleo o rename usa o PRF unificado (decisão 14), então o "registrador renomeado" é o registrador físico do load. O caminho é:
+
+1. A AGU calcula o endereço. Para um load, a resposta da AGU **não** vai ao ROB (`agu_is_load = 1`), porque o load ainda não terminou.
+2. O Memory lê o dado, aplica a extensão de sinal ou de zero e devolve `lsu_resp` com os metadados da resposta da AGU (`dst_tag`, `age`).
+3. O `completion` escreve o dado no PRF pelo barramento de write-back, acorda as RS que esperam aquela tag e avisa o ROB que o load terminou.
+4. No commit, o ROB sinaliza `ld_commit`.
+
+Um load nunca altera a memória. Se for descartado num flush, não deixa efeito colateral.
+
+### Buffer de stores (FIFO)
+
+O store se comporta de outro jeito: termina na geração do endereço, mas **só escreve na memória depois do commit**. Escrever antes estragaria a memória caso o store estivesse no caminho errado de um desvio ou depois de uma instrução que gera exceção.
+
+Enquanto isso, o store fica numa fila em ordem de programa, o store buffer, dividida em duas partes:
+
+| Parte | Conteúdo | Num flush |
+|---|---|---|
+| **Finished** | stores com endereço (e dado) prontos, ainda especulativos | descartados |
+| **Completed** | stores que o ROB já fez commit, esperando para escrever na memória | mantidos; precisam ser escritos |
+
+- A divisão entre as partes é um ponteiro ou um bit de estado por entrada.
+- O `st_commit` do ROB move o store de *finished* para *completed*. Isso é o *completion* do store.
+- Quando o store sai da fila e escreve na cache, ele foi *retired*.
+- Numa exceção, a parte *completed* precisa ser escrita na memória antes do trap.
+- Pela decisão 9, `fence` espera o store buffer esvaziar antes de deixar as instruções seguintes avançarem.
+
+Estados de um store, do dispatch até a memória: *issued* (na AGU), *finished*, *completed* e *retired*.
+
+#### Dá prioridade ao load
+
+O store buffer só escreve na cache quando a porta está livre. Os loads têm prioridade, porque costumam estar no início de cadeias de dependência e atrasá-los atrasa as instruções que dependem deles. Os stores raramente estão no caminho crítico.
+
+### Dependências
+
+Um acesso à memória passa por três etapas, uma por estágio (Shen & Lipasti, 5.3.1, fig. 5.30). As duas primeiras são iguais para load e store; a terceira é diferente.
+
+#### AGU para gerar endereços de memória
+
+`endereço = src1 + imm`, em `XLEN` bits, único modo de endereçamento do RV64I (decisão 8). A AGU também detecta acesso desalinhado e gera a exceção (`CAUSE_LOAD_MISALIGNED` ou `CAUSE_STORE_MISALIGNED`). Detalhes em [[Execute]].
+
+- Um load pode ir para a AGU assim que `src1` está pronto.
+- Um store precisa de `src1` (endereço) e `src2` (dado). O caminho do dado do store até o Memory ainda está em aberto ([[Execute]], pendência 2).
+
+#### Tradução pela TLB (não implementada)
+
+Com memória virtual, o endereço gerado é virtual e a TLB o traduz para físico. Uma falta na TLB obriga a ler a tabela de páginas; se a página não estiver mapeada, ocorre *page fault*.
+
+Este núcleo não tem memória virtual: o endereço da AGU já é o endereço físico, e essa etapa não existe.
+
+#### Acesso à memória
+
+- **Load**: lê a cache e termina com o dado.
+- **Store**: não acessa a memória nessa etapa; vai para o store buffer e só escreve depois do commit.
+
+##### Cache e hierarquia
+
+A cache de dados L1 é pequena e rápida, de 1 ciclo quando acerta. Uma falta busca a linha inteira no nível seguinte (L2 e depois DRAM), que é maior e mais lento. A expectativa é que a maior parte dos acessos acerte na L1.
+
+Atenção à nomenclatura: Hennessy & Patterson chamam de *upper level* o nível perto do processador; Smith & Sohi (*The Microarchitecture of Superscalar Processors*) chamam esse mesmo nível de *lower level*. Nesta wiki, use "L1" ou "nível mais próximo do núcleo".
+
+---
+
+## Otimizações da unidade de memória
+
+Executar todos os loads e stores em ordem garante a correção, mas serializa trechos independentes (o exemplo DAXPY, Shen & Lipasti 5.3.2). Como os stores escrevem a memória em ordem de programa, as dependências WAR e WAW entre acessos já ficam respeitadas e **só a RAW (store seguido de load no mesmo endereço) precisa de tratamento**. As técnicas abaixo deixam o load sair antes sem violar a RAW.
+
+A organização de referência é a do livro (fig. 5.33): uma RS compartilhada por loads e stores que emite em ordem, uma unidade de store, uma unidade de load e o store buffer. Com emissão em ordem, todo store mais antigo que o load já está no store buffer quando o load executa.
+
+### Load bypassing
+
+O load passa à frente de stores mais antigos que ainda não escreveram na memória, desde que nenhum deles tenha o mesmo endereço.
+
+- Cada entrada do store buffer guarda o endereço do store.
+- No estágio de acesso, enquanto lê a cache, o load faz uma busca associativa nas partes *finished* e *completed*.
+- Sem match: o load termina com o dado da cache.
+- Com match: o dado da cache é descartado e o load volta para a RS para ser emitido de novo.
+- Pode-se comparar só parte dos bits do endereço. Isso gera falsos matches (o load espera sem precisar), mas continua correto.
+
+Ganho citado pelo livro: 11% a 19% (Johnson, 1991).
+
+### Load forwarding
+
+Estende o bypassing: no match, em vez de esperar, o load recebe o dado direto da entrada do store buffer, sem acessar a cache.
+
+Custos adicionais:
+
+1. A comparação tem que usar o endereço inteiro. Aqui um falso match produziria um valor errado.
+2. Vários stores podem ter o mesmo endereço do load. Um codificador de prioridade escolhe o mais novo entre os mais antigos que o load.
+3. O store buffer precisa de mais uma porta de leitura, para o forwarding não disputar com a escrita na cache.
+4. Neste núcleo, o store pode ter tamanho diferente do load (`SB` seguido de `LD`, por exemplo). É preciso decidir se o forwarding só vale quando o store cobre todos os bytes do load ou se o load espera nesses casos.
+
+Ganho citado pelo livro: mais 1% a 4% sobre o bypassing.
+
+**Exemplo:**
+
+```mermaid
+flowchart TD
+    A["I1: SD x5, 0(x10)"] --> B["AGU: endereço = x10 + 0"]
+    B --> C["store buffer (finished): endereço, dado de x5"]
+
+    D["I2: LD x6, 0(x10)"] --> E["AGU: endereço = x10 + 0"]
+    E --> F{"Busca associativa: algum store mais antigo com o mesmo endereço?"}
+    C --> F
+    F -->|"sim (I1)"| G["forwarding: x6 recebe o dado de I1"]
+    F -->|não| H["x6 recebe o dado da cache"]
+
+    I["I3: LD x7, 8(x10)"] --> J["AGU: endereço = x10 + 8"]
+    J --> K{"Busca associativa"}
+    C --> K
+    K -->|"não (bypassing)"| L["x7 recebe o dado da cache, antes de I1 escrever na memória"]
+
+    M["ROB faz commit de I1"] --> N["st_commit: I1 passa para completed"]
+    N --> O["I1 escreve na cache quando a porta está livre"]
+```
+
+### Emissão fora de ordem (opcional)
+
+Com a RS emitindo em ordem, um store parado (esperando o dado, por exemplo) segura loads que não dependem dele. Emitir loads e stores fora de ordem resolve isso, mas cria outro problema: quando o load executa, alguns stores mais antigos podem ainda estar na RS ou na AGU, sem endereço calculado, e a busca no store buffer não os enxerga.
+
+A solução do livro (fig. 5.36) é especular:
+
+- O load executa supondo que não há conflito com esses stores e vai para um **finished load buffer** até o commit.
+- No commit de cada store, o endereço dele é comparado com os loads do finished load buffer.
+- Se houver match, o load leu um valor velho: ele e todas as instruções mais novas são descartados e executados de novo.
+- Para reduzir esses descartes, usa-se predição de dependência de memória (Moshovos, 1998; *store sets*, Chrysos e Emer, 1998).
+
+Neste núcleo, isso é opcional. A versão com emissão em ordem é a base.
+
+### Outras
+
+Técnicas da seção 5.3.4, todas opcionais.
+
+#### Mais banda
+
+- Várias unidades de load com cache de várias portas (*multiported*), ou cache dividida em bancos. Dois acessos a bancos diferentes acontecem no mesmo ciclo; ao mesmo banco, um espera o outro (*bank conflict*).
+- Só a L1 precisa de várias portas: a maioria dos acessos acerta nela, e a L2 entrega linhas inteiras de uma vez.
+
+#### Cache não bloqueante
+
+Um load que falha na cache vai para uma *missed load queue* e os loads seguintes continuam sendo atendidos. A penalidade da falta fica sobreposta à execução de instruções independentes. O livro cita cerca de 15% a menos de penalidade. É preciso decidir se vale buscar a linha para um load que está no caminho errado de um desvio.
+
+#### Prefetching
+
+Uma tabela indexada pelo PC do load guarda o último endereço e o *stride* (diferença entre os dois últimos endereços). Uma fila de prefetch acessa a cache antes de o load chegar, para a falta acontecer mais cedo. Funciona bem para percorrer vetores e mal para listas ligadas.
+
+---
+
+## Caminho de dados
+
+![Caminho de dados — pipeline de acesso à memória](https://github.com/SoaresDavidson/superscalar-riscv/blob/main/docs/desenho_caminho_dados/memory_datapath/memory.drawio.svg)
+
+Linhas tracejadas: não implementado (TLB) ou opcional (finished load buffer, missed load queue). Fonte editável: `docs/desenho_caminho_dados/memory_datapath/memory.drawio`.
+
+---
+
+## A analisar
+
+### Quantas AGUs até o acesso à memória não virar gargalo
+
+Hoje o núcleo tem uma AGU, que gera um endereço por ciclo. Com largura 3, a média de instruções de memória por ciclo costuma ficar perto de 1, mas rajadas de loads esperam na RS.
+
+Nada na ISA ou nas decisões limita o número de AGUs. Cada AGU a mais custa:
+
+- 2 portas de leitura do PRF (hoje são 6 fixas, 2 por unidade funcional);
+- emissão de mais uma instrução por ciclo na `rs_mem`;
+- até mais um barramento de write-back no `completion` (`WB_N`), com mais um comparador de tag em cada entrada de todas as RS;
+- mais uma porta na cache de dados, ou bancos com tratamento de conflito;
+- mais um conjunto de comparadores no store buffer e a checagem entre acessos que saem no mesmo ciclo: um load precisa ver um store mais antigo que saiu na outra AGU e ainda não entrou no store buffer.
+
+Processadores reais costumam usar uma divisão assimétrica: o P6 tem uma unidade de load e uma de store. Uma opção para avaliar é 2 AGUs (uma para load, outra para store), que mantém um store por ciclo entrando no store buffer. **Em aberto.**
