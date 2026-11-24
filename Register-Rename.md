@@ -306,13 +306,13 @@ Usada em: [PRF](#pooled-register-file-prf)
 
 | Termo | Significado |
 |---|---|
-| **XLEN** | Tamanho da palavra da arquitetura, em bits. No RV32I, `XLEN = 32`; os registradores e os campos `data[XLEN-1:0]` têm essa largura. |
+| **XLEN** | Tamanho da palavra da arquitetura, em bits. No RV64I, `XLEN = 64`; os registradores e os campos `data[XLEN-1:0]` têm essa largura. |
 | **tag** | Índice que identifica **quem irá produzir** um valor ainda pendente. É o índice de uma entrada no RRF, no ROB ou no PRF, conforme a implementação. Uma instrução que espera um operando guarda a tag em vez do valor. |
 | **allocate** | Alocar uma entrada em uma estrutura (RRF, ROB, Reservation Station, registrador físico) para uma instrução no momento do dispatch. Marca a entrada como `busy`. |
 | **WB** (writeback) | Escrita do resultado produzido pela unidade funcional na estrutura de rename (RRF / ROB / PRF). Deixa a entrada `valid = 1` e transmite `(tag, value)` para as Reservation Stations. |
 | **commit** (retirement) | Tornar o resultado parte do estado arquitetural: escrever o valor no ARF (ou marcar o registrador físico como `AR`), liberar o registrador renomeado antigo e a entrada do ROB. Sempre em ordem de programa. |
 | **metadata** | Informações da instrução guardadas junto com a entrada do ROB, além do resultado: PC, predição de desvio, dados e endereço de store, causa de exceção. |
-| **registrador arquitetural** | Registrador visível ao programador, definido pela ISA (`x0`–`x31` no RV32I). É o que a instrução nomeia em `rs1`, `rs2` e `rd`. |
+| **registrador arquitetural** | Registrador visível ao programador, definido pela ISA (`x0`–`x31` no RV64I). É o que a instrução nomeia em `rs1`, `rs2` e `rd`. |
 | **registrador renomeado** | Entrada temporária (RRF ou ROB) que guarda o resultado de uma instrução até o commit. Recebe um novo nome (tag) a cada escrita, evitando WAR e WAW. |
 | **registrador físico** | Entrada do PRF unificado. Pode estar fazendo o papel de registrador arquitetural (`AR`) ou de registrador renomeado (`RB_*`), dependendo do seu estado. |
 | **busy** | A entrada está alocada / o registrador arquitetural possui uma escrita pendente. |

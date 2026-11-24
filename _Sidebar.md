@@ -17,6 +17,7 @@
 - [[Memory]]
 - [[Pipeline-Control]]
 - [[ISA-RV64]]
+- [[Glossario]]
 
 ### Tutoriais
 
