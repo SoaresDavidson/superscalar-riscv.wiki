@@ -123,14 +123,23 @@ Os loads têm uma fila equivalente, o **load buffer**. O *finished load buffer* 
 | `size` (ou máscara de bytes) | bytes lidos, para checar sobreposição e não só igualdade de endereço |
 | `color` | índice do último store alocado antes do load: delimita a busca no store buffer |
 | `age` | posição em ordem de programa, para o flush |
-| `dst_tag`, `op` | só para loads esperando: tag de destino, tamanho e sinal, para tentar de novo e devolver o `lsu_resp` certo (proposta) |
-| motivo da espera | só para loads esperando: qual store ou qual miss o load aguarda, para saber quando acordar (proposta) |
+| `dst_tag`, `op` | só para loads esperando: tag de destino, tamanho e sinal, para tentar de novo e devolver o `lsu_resp` certo |
+| motivo da espera | só para loads esperando: qual store ou qual miss o load aguarda, para saber quando acordar |
 
 **Trabalhos do load buffer:**
 
-1. **Detectar violação de ordem de memória** (o principal). Quando um store executa (o endereço entra no store buffer), endereço e tamanho do store são comparados com as entradas *finished* mais novas que ele; havendo sobreposição, a entrada do store no ROB é marcada, e no commit dele o ROB faz flush e o Fetch recomeça em `pc_store + 4` (item 5 de [Emissão fora de ordem](#o-que-isso-exige-do-projeto)).
+1. **Detectar violação de ordem de memória** (o principal). Quando um store executa (o endereço entra no store buffer), endereço e tamanho do store são comparados com as entradas *finished* mais novas que ele; havendo sobreposição, o **load buffer** envia ao ROB o sinal de violação com a idade do store, a entrada do store no ROB é marcada, e no commit dele o ROB faz flush e o Fetch recomeça em `pc_store + 4` (item 5 de [Emissão fora de ordem](#o-que-isso-exige-do-projeto)).
 2. **Manter a ordem de programa dos loads.** Aloca no dispatch, pelo `tail`, e libera em ordem no `ld_commit`, pelo `head`. Cheio, para o dispatch: o tamanho do load buffer limita quantos loads ficam em voo.
-3. **Segurar loads que não puderam terminar**: store mais antigo com o mesmo endereço e dado ainda não pronto (etapa 2), cobertura parcial de bytes (`SB` seguido de `LD`) ou cache miss. O load espera na entrada e é tentado de novo quando o motivo some, como no LB do P6. **Em aberto:** a alternativa mais simples, a do livro (5.3.3), é devolver o load para a `rs_mem` e emiti-lo de novo; aí o estado *esperando* e os campos `dst_tag`/`op` deixam de ser necessários.
+3. **Segurar loads que não puderam terminar (decisão 17, como no LB do P6)**: cobertura parcial de bytes (`SB` seguido de `LD`), store mais antigo com o mesmo endereço e dado ainda não pronto (só na etapa 2) ou cache miss (só quando houver cache). O load fica na sua entrada, no estado *esperando*, com `dst_tag`, `op` e o motivo da espera, e o load buffer o reemite quando o motivo some. Ele não volta para a `rs_mem`.
+
+   Para acordar os loads, o load buffer tem uma **segunda busca associativa**, em outro momento:
+
+   | | Checagem de violação | Acordar loads esperando |
+   |---|---|---|
+   | Quando | a AGU de store executa | um store sai do store buffer (*retired*) |
+   | Compara | endereço e tamanho do store × dos loads | índice do store que saiu × motivo da espera de cada load |
+   | Entradas | *finished* | *esperando* |
+   | Resultado | sinal de violação para o ROB | os loads com match são reemitidos e leem a memória de novo |
 4. **Ser limpo no flush**: toda entrada sem commit é liberada.
 
 O que ele não faz: não fornece dado (quem faz forwarding é o store buffer) e não escreve na memória. No P6, o LB também vigia escritas de outros processadores (*snoop*); aqui não é preciso, porque há um só núcleo e não há dispositivos mapeados em memória.
@@ -272,13 +281,13 @@ A solução do livro (fig. 5.36) é especular:
    - **Etapa 2 (se as violações pesarem): STA/STD, como no Intel P6, separado no Dispatch.** O Decode continua gerando uma uop por store; o [[Dispatch]] cria duas entradas de RS. O endereço (*store address*, STA) sai pela AGU quando `src1` fica pronto; o dado (*store data*, STD) sai da RS direto para a entrada reservada do store buffer quando `src2` fica pronto. A entrada do store buffer ganha os bits `addr_ready` e `data_ready`, e a entrada do ROB ganha `addr_done` e `data_done`: o commit só acontece com as duas metades prontas. O ganho é que o endereço fica conhecido mais cedo, e um load que conflita com o store passa a esperar o dado em vez de virar violação. A passagem da etapa 1 para a 2 muda só a RS, o ROB e as escritas do store buffer; o resto do Memory fica igual.
    - Separar o store em duas uops já no Decode (como o P6 faz) foi descartado: com bundle de largura fixa, um bundle com store passaria a ter mais uops que slots, e cada store ocuparia dois slots de rename, dispatch e commit.
 4. **Load que encontra um store mais antigo com endereço igual e dado ainda não pronto** não pode fazer forwarding: espera no load buffer até o dado chegar. Só acontece na etapa 2 do item 3; na etapa 1, endereço e dado chegam juntos.
-5. **Recuperação de uma violação.** A checagem acontece quando o store executa (ver [Load buffer](#load-buffer)), e o resultado marca a entrada do store no ROB com um bit de violação, do mesmo jeito que uma exceção é marcada. O load com violação é mais novo que o store e o commit é em ordem, então ele não fez commit: o ROB vê o bit quando o store chega ao commit e nada depois do store faz commit naquele ciclo. O flush do núcleo é total (descarta tudo que não fez commit), então a recuperação é:
+5. **Recuperação de uma violação.** A checagem acontece quando o store executa (ver [Load buffer](#load-buffer)), e é o **load buffer** que gera o sinal de violação para o ROB, numa porta própria, junto com a idade do store; o ROB marca a entrada desse store com um bit de violação, do mesmo jeito que uma exceção é marcada. O load com violação é mais novo que o store e o commit é em ordem, então ele não fez commit: o ROB vê o bit quando o store chega ao commit e nada depois do store faz commit naquele ciclo. O flush do núcleo é total (descarta tudo que não fez commit), então a recuperação é:
    1. o store faz commit normalmente e vai para a parte *completed* do store buffer, que o flush não toca;
    2. no mesmo ciclo, o ROB descarta tudo o que está atrás do store;
    3. o Fetch recomeça em `pc_do_store + 4`, a instrução seguinte ao store;
    4. o load é buscado de novo e lê o valor certo, do store buffer ou da cache.
 
-   Recomeçar no PC do load estaria errado com flush total: as instruções entre o store e o load também são descartadas e seriam puladas. O ROB não precisa saber qual load falhou, só que algum falhou. Hoje o `retire_team` só faz flush por desvio mal previsto e por exceção (que vai para o `mtvec`); falta esse tipo de flush, sem trap, e o caminho que leva o bit de violação do Memory até a entrada do store no ROB. Depois, com flush seletivo por idade (o mesmo que a Branch Unit vai precisar), dá para descartar só o load e os mais novos e recomeçar no PC do load, sem refazer as instruções corretas entre os dois; isso exige guardar o PC do load no finished load buffer.
+   Recomeçar no PC do load estaria errado com flush total: as instruções entre o store e o load também são descartadas e seriam puladas. O ROB não precisa saber qual load falhou, só que algum falhou. Hoje o `retire_team` só faz flush por desvio mal previsto e por exceção (que vai para o `mtvec`); falta esse tipo de flush, sem trap, e a porta que recebe o sinal de violação do load buffer (`viol_valid` e a idade do store). Depois, com flush seletivo por idade (o mesmo que a Branch Unit vai precisar), dá para descartar só o load e os mais novos e recomeçar no PC do load, sem refazer as instruções corretas entre os dois; isso exige guardar o PC do load no load buffer.
 6. **Flush.** As entradas mais novas que a instrução do flush saem do load buffer e da parte *finished* do store buffer; a parte *completed* fica.
 
 ### Outras

@@ -203,6 +203,8 @@ Loads e stores saem da `rs_mem` fora de ordem, em vez da emissão em ordem da or
   2. Só se as violações medidas nos testes pesarem: o [[Dispatch]] separa o store em STA (endereço, pela AGU) e STD (dado, da RS direto para o store buffer), como no P6. O Decode continua gerando uma uop por store.
 - **Descartado:** separar o store em duas uops no Decode, porque um bundle com store teria mais uops que os `W` slots e cada store ocuparia dois slots de rename, dispatch e commit.
 - **Duas AGUs, uma para load e outra para store**, como no P6. A `rs_mem` emite até um load e um store por ciclo. A checagem de violação do store também compara com o load que executa no mesmo ciclo, porque nenhuma das duas buscas enxerga a outra nesse caso.
+- **Load que não pode terminar espera no load buffer**, como no P6, e não volta para a `rs_mem`. O load buffer o reemite quando o store que bloqueia sai do store buffer (segunda busca associativa, pelo índice do store).
+- **Sinal de violação gerado pelo load buffer:** a checagem é feita no load buffer, e é ele que avisa o ROB, numa porta própria, com a idade do store; o ROB marca a entrada do store e faz o flush no commit dele.
 - **Tamanhos do P6:** store buffer com 12 entradas e load buffer com 16, como parâmetros.
 - **Sem memória virtual:** não há TLB; o endereço da AGU já é físico.
 - **Sem cache, por enquanto:** a memória de dados é um array simples, com uma porta de leitura e uma de escrita (1R1W), palavra de 64 bits com *byte enable* na escrita, conteúdo inicial por `$readmemh` e interface com handshake, para que uma cache possa entrar depois no mesmo lugar. Detalhes em [[Memory]], seção "Cache e hierarquia".
