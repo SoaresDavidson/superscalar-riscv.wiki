@@ -140,6 +140,11 @@ Os loads têm uma fila equivalente, o **load buffer**. O *finished load buffer* 
    | Compara | endereço e tamanho do store × dos loads | índice do store que saiu × motivo da espera de cada load |
    | Entradas | *finished* | *esperando* |
    | Resultado | sinal de violação para o ROB | os loads com match são reemitidos e leem a memória de novo |
+
+   **Buscas em paralelo.** Cada busca compara todas as entradas no mesmo ciclo, e as buscas são circuitos separados, disparados por eventos diferentes: a busca de forwarding no store buffer (AGU de load executa), a checagem de violação (AGU de store executa), a de acordar (store sai do store buffer) e o comparador de load e store no mesmo ciclo. Todas podem acontecer no mesmo ciclo. Como há uma AGU de load, uma AGU de store e uma porta de escrita, cada uma acontece no máximo uma vez por ciclo e cada CAM precisa de uma só porta de busca. Dois cuidados:
+
+   - **Load que decide esperar no ciclo em que o store sai.** A busca de acordar daquele ciclo só vê loads que já estavam esperando; o load que entra em *esperando* no mesmo ciclo esperaria por um store que nunca mais sai e ficaria travado. Ao decidir esperar, o load compara o motivo com o store que sai naquele ciclo; se for o mesmo, não espera e já pode ser reemitido.
+   - **Load reemitido disputa a AGU de load** (ou a porta de leitura da memória) com os loads novos da `rs_mem`. Um árbitro dá prioridade ao mais antigo, em geral o reemitido, para garantir que ele avance.
 4. **Ser limpo no flush**: toda entrada sem commit é liberada.
 
 O que ele não faz: não fornece dado (quem faz forwarding é o store buffer) e não escreve na memória. No P6, o LB também vigia escritas de outros processadores (*snoop*); aqui não é preciso, porque há um só núcleo e não há dispositivos mapeados em memória.
