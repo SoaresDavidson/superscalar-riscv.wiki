@@ -120,5 +120,5 @@ Siglas e termos usados na wiki, nos READMEs e no código. Em ordem alfabética d
 | **Icarus** (`iverilog`) | Simulador usado em `make test`. |
 | **Verilator** | Usado em `make lint`. |
 | **Lint** | Checagem estática de erros e avisos no código, sem simular. |
-| **PnR** | Place and Route: posicionamento e roteamento físico (`make pnr`, com LibreLane). |
+| **PnR** | Place and Route: posicionamento e roteamento físico (`make librelane`, com LibreLane). |
 | **Spike** | Simulador de referência da ISA RISC-V, candidato a modelo de referência (decisão 13, em aberto). |
