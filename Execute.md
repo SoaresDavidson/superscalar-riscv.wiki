@@ -60,7 +60,11 @@ Compara `src1`/`src2` (com ou sem sinal), calcula o alvo (`pc + imm`, ou `src1 +
 
 ### AGU
 
-Somador de `XLEN` bits: `endereço = src1 + imm`. **Implementada.** O acesso pertence ao [[Memory]]. Sinaliza exceção de desalinhamento a partir do tamanho do acesso (vindo da operação) e dos bits baixos do endereço: byte sempre alinhado, half exige `addr[0] = 0`, word exige `addr[1:0] = 0`, double exige `addr[2:0] = 0`. Ignora `use_imm` e soma sempre `imm`, o que é correto — o RV64I só tem `rs1 + imm12` como modo de endereçamento (decisão 8). O caminho do **dado** do store até o [[Memory]] segue em aberto.
+Somador de `XLEN` bits: `endereço = src1 + imm`. **Implementada.** O acesso pertence ao [[Memory]]. Sinaliza exceção de desalinhamento a partir do tamanho do acesso (vindo da operação) e dos bits baixos do endereço: byte sempre alinhado, half exige `addr[0] = 0`, word exige `addr[1:0] = 0`, double exige `addr[2:0] = 0`. Ignora `use_imm` e soma sempre `imm`, o que é correto — o RV64I só tem `rs1 + imm12` como modo de endereçamento (decisão 8).
+
+Com a alocação no dispatch da decisão 17, a AGU ganha portas laterais ao `fu_req_t`/`fu_resp_t`, registradas junto com a resposta como o `resp_is_load`: entra `req_lsq_idx` e `req_color` vindos da `rs_mem`; saem `resp_store_data` (o `src2` do store), `resp_op`, `resp_lsq_idx` e `resp_color`. O `fu_req_t` e o `fu_resp_t` não mudam. Interface em [[Memory]], seção "Alocação no dispatch: interface". Implementado em `rtl/execute/agu.sv`; o índice e a cor chegam em 0 até o Dispatch reservar as entradas.
+
+O `core` instancia **duas AGUs** (decisão 17): uma para loads e uma para stores, alimentadas pelos dois seletores da `rs_mem`, que emite até um load e um store por ciclo, cada um o mais antigo do seu tipo. As duas dividem a porta 2 do ROB na `completion`: a de store responde por todo store e a de load só com exceção; se as duas responderem no mesmo ciclo, sai a mais antiga e a outra espera um ciclo por back-pressure. A AGU em si não mudou.
 
 ## Interface
 

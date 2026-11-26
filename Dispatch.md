@@ -34,6 +34,7 @@ Em uma implementação fora de ordem, para que uma instrução seja despachada d
 1. Uma entrada livre no **ROB**
 2. Uma entrada livre na **Reservation Station**
 3. Um registrador de rename livre, caso a instrução possua registrador de destino
+4. Neste núcleo, uma entrada livre no **store buffer** (store) ou no **load buffer** (load), alocada em ordem de programa (decisão 17; interface em [[Memory]], seção "Alocação no dispatch: interface")
 
 Se algum recurso obrigatório não estiver disponível, o dispatch deve realizar um **stall**.
 

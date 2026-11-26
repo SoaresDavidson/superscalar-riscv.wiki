@@ -30,6 +30,12 @@ Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques
     - [Mais banda](#mais-banda)
     - [Cache não bloqueante](#cache-não-bloqueante)
     - [Prefetching](#prefetching)
+- [Alocação no dispatch: interface](#alocação-no-dispatch-interface)
+  - [Memory e Dispatch](#memory-e-dispatch)
+  - [Índice e cor de cada slot](#índice-e-cor-de-cada-slot)
+  - [Do dispatch à AGU: o índice viaja com a uop](#do-dispatch-à-agu-o-índice-viaja-com-a-uop)
+  - [AGU e Memory](#agu-e-memory)
+  - [Commit e flush](#commit-e-flush)
 - [Caminho de dados](#caminho-de-dados)
 - [Unidades e tamanhos](#unidades-e-tamanhos)
   - [Duas AGUs: uma para load, outra para store](#duas-agus-uma-para-load-outra-para-store-decisão-17)
@@ -311,6 +317,89 @@ Um load que falha na cache vai para uma *missed load queue* e os loads seguintes
 #### Prefetching
 
 Uma tabela indexada pelo PC do load guarda o último endereço e o *stride* (diferença entre os dois últimos endereços). Uma fila de prefetch acessa a cache antes de o load chegar, para a falta acontecer mais cedo. Funciona bem para percorrer vetores e mal para listas ligadas.
+
+---
+
+## Alocação no dispatch: interface
+
+Concretiza o item 1 de [O que isso exige do projeto](#o-que-isso-exige-do-projeto). Duas escolhas fixam a forma da interface:
+
+- **O índice da entrada viaja com a uop** até a AGU, por portas laterais, no mesmo padrão do `resp_is_load` e do `agu_store_data`. O `fu_req_t` e o `fu_resp_t` não mudam, e o Memory não precisa procurar a entrada pela idade.
+- **Tudo o que a entrada precisa vem da AGU**: endereço, dado, `op` (tamanho, sinal e direção), índice e cor. Na alocação, o Dispatch só reserva o lugar. Por isso a entrada *reservada* não tem conteúdo (tabelas do [store buffer](#ciclo-de-vida-de-uma-entrada) e do [load buffer](#load-buffer)).
+
+### Memory e Dispatch
+
+| Sinal | Direção | Largura | Significado |
+|---|---|---|---|
+| `sb_free` | Memory → Dispatch | `$clog2(SB_ENTRIES + 1)` | entradas livres no store buffer |
+| `sb_tail` | Memory → Dispatch | `SB_PTR_W` | próxima entrada a alocar, com o bit de volta |
+| `lb_free` | Memory → Dispatch | `$clog2(LB_ENTRIES + 1)` | entradas livres no load buffer |
+| `lb_tail` | Memory → Dispatch | `LB_PTR_W` | próxima entrada a alocar, com o bit de volta |
+| `sb_alloc` | Dispatch → Memory | `W` | slot `s` aloca uma entrada no store buffer neste ciclo |
+| `lb_alloc` | Dispatch → Memory | `W` | slot `s` aloca uma entrada no load buffer neste ciclo |
+
+`SB_PTR_W = $clog2(SB_ENTRIES) + 1` e `LB_PTR_W = $clog2(LB_ENTRIES) + 1`: o índice mais o bit de volta. Com `SB_ENTRIES = 12`, o índice conta módulo 12, e o bit de volta troca quando ele passa de 11 para 0.
+
+No Dispatch:
+
+- `n_st` e `n_ld` contam os slots válidos com `op` de store (`AGU_S*`) e de load (`AGU_L*`).
+- O bundle só entra com `sb_free >= n_st` e `lb_free >= n_ld`, somados às condições de ROB, RS e tags (tudo ou nada, decisão 15).
+- As duas condições também entram no sinal que libera o rename (`ren_rob_ready`/`ren_rs_ready`, ou um terceiro `ren_*_ready`). O rename só aloca tags com esses sinais altos; se o buffer cheio ficasse de fora, o rename alocaria tags para um bundle que não entra, e elas vazariam.
+- `sb_alloc[s]` e `lb_alloc[s]` só sobem no ciclo em que o bundle é aceito, como o `rob_alloc`. Um slot morto (`uop.valid = 0`) não aloca.
+
+No Memory, o `tail` avança pelo número de bits altos de `sb_alloc` (e de `lb_alloc`). O Memory não precisa saber qual slot alocou qual entrada: o índice de cada slot é calculado pelo Dispatch com a mesma regra.
+
+### Índice e cor de cada slot
+
+Os slots do bundle alocam em ordem de programa: o slot 0 primeiro. Para um slot `s`:
+
+```
+sb_idx[s] = sb_tail + (número de stores nos slots < s)      -- módulo SB_ENTRIES, com o bit de volta
+lb_idx[s] = lb_tail + (número de loads nos slots < s)       -- módulo LB_ENTRIES, com o bit de volta
+color[s]  = sb_tail + (número de stores nos slots < s) - 1  -- só para loads
+```
+
+A cor é o índice do último store alocado antes do load, que pode estar no mesmo bundle. Com nenhum store em voo antes do load, a cor aponta a entrada anterior ao `head` do store buffer, e a busca do load não compara com ninguém.
+
+O Dispatch faz a conta, e não o Memory. Se o Memory calculasse os índices, ele precisaria receber os tipos dos slots e devolver os índices no mesmo ciclo, um caminho combinacional Dispatch → Memory → Dispatch.
+
+### Do dispatch à AGU: o índice viaja com a uop
+
+O `rs_mem_entry_t` (`rtl/dispatch/dispatch_pkg.sv`) ganha dois campos:
+
+| Campo | Largura | Store | Load |
+|---|---|---|---|
+| `lsq_idx` | `max(SB_PTR_W, LB_PTR_W)` | `sb_idx` | `lb_idx` |
+| `color` | `SB_PTR_W` | não usado | `color` |
+
+Um campo só serve aos dois buffers, porque o `op` já diz se a uop é load ou store.
+
+A `rs_mem` entrega `lsq_idx` e `color` junto com a requisição, em portas próprias ao lado do `fu_req_t`, e a AGU os recebe nas entradas `req_lsq_idx` e `req_color`.
+
+### AGU e Memory
+
+A AGU registra os campos laterais junto com a resposta, como já faz com o `resp_is_load`, e os entrega ao Memory no mesmo ciclo do `resp_valid`:
+
+| Saída da AGU | No core | Conteúdo |
+|---|---|---|
+| `resp` (`fu_resp_t`) | `agu_resp` | endereço em `result`, `dst_tag`, `age`, exceção |
+| `resp_is_load` | `agu_is_load` | já existe |
+| `resp_store_data` | `agu_store_data` | `src2`, só para store (etapa 1 do item 3) |
+| `resp_op` | `agu_op` | `op` da uop: tamanho, sinal e direção |
+| `resp_lsq_idx` | `agu_lsq_idx` | índice da entrada no store buffer ou no load buffer |
+| `resp_color` | `agu_color` | cor do load |
+
+Com as duas AGUs da decisão 17, cada uma tem o seu conjunto: a de store não precisa de `resp_color`, e a de load não precisa de `resp_store_data`.
+
+Ao receber a resposta, o Memory escreve endereço, dado e `op` na entrada `lsq_idx`, que passa de *reservada* a *finished* (store) ou executa o load (load). Uma resposta com exceção não preenche a entrada: ela fica *reservada* até o flush do trap.
+
+### Commit e flush
+
+- `st_commit` (por slot, do `retire_team`) avança a fronteira entre *completed* e o resto do store buffer pelo número de bits altos.
+- `ld_commit` avança o `head` do load buffer pelo número de bits altos: a entrada volta a *livre*.
+- O flush do núcleo é total: o `tail` do store buffer volta para a fronteira *completed*, e o load buffer esvazia (`tail = head`), porque nenhum load sem commit sobrevive.
+- **Ordem dentro do ciclo.** No flush de violação, o store faz commit no mesmo ciclo do flush (item 5 de [O que isso exige do projeto](#o-que-isso-exige-do-projeto)). O Memory aplica o `st_commit` antes de recuar o `tail`; na ordem inversa, o próprio store seria descartado.
+- No ciclo do flush, `sb_alloc` e `lb_alloc` ficam em 0, porque o Dispatch não aceita bundle com `flush` alto.
 
 ---
 

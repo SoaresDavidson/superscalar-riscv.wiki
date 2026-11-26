@@ -186,7 +186,7 @@ O dispatch devolve para cada fonte só `src*_tag` e `src_ready`. O valor não sa
 
 - **Motivo**: sintetizado em sky130 a 25 ns, o caminho `rs` -> mapa -> `value[]` -> bypass -> `src*_data` era o crítico, e as 6 portas de dados do dispatch somavam-se às 6 portas `read_tag` (12 muxes 64:1 de 64 bits sobre flip-flops).
 - **Custo**: a Reservation Station não captura o valor no dispatch; operandos prontos são lidos no issue, o que pede portas de leitura no caminho do issue. A página [[Dispatch]] descreve a captura de valor na RS como no livro; neste projeto a RS guarda tag e ready.
-- **Em aberto**: quantas portas de leitura (`READ_N`) e em que ciclo o issue as usa.
+- **Em aberto**: quantas portas de leitura (`READ_N`) e em que ciclo o issue as usa. Proposta implementada: `READ_N = 7` (2 da ALU, 2 da Branch Unit, 1 da AGU de load, 2 da AGU de store, decisão 17), lidas no mesmo ciclo da emissão.
 
 ## 17. Memória: loads e stores emitidos fora de ordem
 
@@ -194,7 +194,7 @@ O dispatch devolve para cada fonte só `src*_tag` e `src_ready`. O valor não sa
 
 Loads e stores saem da `rs_mem` fora de ordem, em vez da emissão em ordem da organização de referência do livro (Shen & Lipasti, fig. 5.33). Um store parado esperando o dado deixa de segurar os loads que não dependem dele. O mecanismo segue o livro (fig. 5.36) e o MOB do Intel P6 (Shen & Lipasti, 7.6):
 
-- **Alocação no dispatch, em ordem de programa:** cada load reserva uma entrada no load buffer e cada store uma entrada no store buffer, e a uop carrega o índice. Buffer cheio para o dispatch.
+- **Alocação no dispatch, em ordem de programa:** cada load reserva uma entrada no load buffer e cada store uma entrada no store buffer, e a uop carrega o índice. Buffer cheio para o dispatch. O Memory exporta `sb_free`/`sb_tail` e `lb_free`/`lb_tail`; o Dispatch calcula o índice e a cor de cada slot e devolve as máscaras `sb_alloc`/`lb_alloc`. O índice e a cor vão na entrada da `rs_mem` e seguem até o Memory por portas laterais da AGU (`agu_lsq_idx`, `agu_color`), sem mudar o `fu_req_t` nem o `fu_resp_t`. A reserva não guarda conteúdo: endereço, dado e `op` (tamanho e sinal) chegam todos pela AGU (`agu_op`). Interface em [[Memory]], seção "Alocação no dispatch: interface".
 - **Cor do store (*store coloring*):** cada load guarda o índice do último store alocado antes dele e só compara o endereço com stores mais antigos.
 - **Load especulativo:** o load executa sem esperar stores mais antigos de endereço desconhecido e fica no load buffer no estado *finished* (o *finished load buffer* do livro é o mesmo load buffer). Quando um store executa, o endereço dele é comparado com os loads *finished* mais novos que ele; se houver match, a entrada do store no ROB é marcada e, no commit do store, todas as instruções mais novas são descartadas e executadas de novo. A checagem não fica no commit, como no livro, porque o ROB faz commit de até `W` instruções por ciclo e o load com violação poderia fazer commit no mesmo ciclo que o store.
 - **Load bypassing e load forwarding** a partir do store buffer. O forwarding só acontece quando o store mais novo com match cobre todos os bytes do load; com cobertura parcial (`SB` seguido de `LD`, por exemplo) o load espera o store sair do store buffer, como no P6 (Shen & Lipasti, 7.6).
