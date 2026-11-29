@@ -37,6 +37,7 @@ Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques
   - [AGU e Memory](#agu-e-memory)
   - [Commit e flush](#commit-e-flush)
 - [Store buffer: interface do bloco](#store-buffer-interface-do-bloco)
+- [Load buffer: interface do bloco](#load-buffer-interface-do-bloco)
 - [Caminho de dados](#caminho-de-dados)
 - [Unidades e tamanhos](#unidades-e-tamanhos)
   - [Duas AGUs: uma para load, outra para store](#duas-agus-uma-para-load-outra-para-store-decisão-17)
@@ -409,7 +410,7 @@ Ao receber a resposta, o Memory escreve endereço, dado e `op` na entrada `lsq_i
 Módulo `store_buffer` (`rtl/memory/`), com `SB_ENTRIES = 12` entradas. Cada entrada tem um estado (*livre*, *reservada*, *finished*, *completed*), o endereço, o dado e o `op`. Três ponteiros com bit de volta, contados módulo 12:
 
 - `tail`: próxima entrada a reservar;
-- `cmt`: fronteira entre as *completed* e o resto;
+- `commit_ptr`: fronteira entre as *completed* e o resto;
 - `head`: próxima entrada a gravar na memória.
 
 | Grupo | Sinal | Direção | Comportamento |
@@ -417,7 +418,7 @@ Módulo `store_buffer` (`rtl/memory/`), com `SB_ENTRIES = 12` entradas. Cada ent
 | Dispatch | `sb_alloc[W]` | entrada | as entradas a partir do `tail` passam a *reservada*; o `tail` avança pelo número de bits altos |
 | | `sb_free`, `sb_tail` | saída | entradas livres e `tail` do começo do ciclo |
 | AGU de store | `st_valid`, `st_resp`, `st_data`, `st_op`, `st_idx` | entrada | grava endereço (`result`), dado e `op` na entrada `st_idx`, que passa a *finished*. Com exceção, nada é gravado. Sem `ready`: a reserva garante o lugar |
-| ROB | `st_commit[W]` | entrada | o `cmt` avança pelo número de bits altos; as entradas passam a *completed*. O `retire_team` faz commit de no máximo um store por ciclo |
+| ROB | `st_commit[W]` | entrada | o `commit_ptr` avança pelo número de bits altos; as entradas passam a *completed*. O `retire_team` faz commit de no máximo um store por ciclo |
 | | `lsu_ready` | saída | sempre 1: o commit só move um ponteiro |
 | Memória de dados | `wr_valid`, `wr_ready` | saída, entrada | a entrada *completed* do `head` grava quando `wr_ready = 1`, uma por ciclo; o `head` avança e a entrada volta a *livre* |
 | | `wr_addr`, `wr_data`, `wr_strb` | saída | palavra alinhada em 8 bytes; dado deslocado para a posição dos bytes; `wr_strb` (8 bits) de `addr[2:0]` e do tamanho |
@@ -425,9 +426,35 @@ Módulo `store_buffer` (`rtl/memory/`), com `SB_ENTRIES = 12` entradas. Cada ent
 | Busca do load | `fw_addr`, `fw_op`, `fw_color` | entrada | endereço, tamanho e cor do load |
 | | `fw_match`, `fw_full`, `fw_data`, `fw_idx` | saída | combinacional. Considera as entradas *finished* e *completed* do `head` até a cor. `fw_match`: algum store se sobrepõe ao load. `fw_idx`: o mais novo deles. `fw_full`: esse store cobre todos os bytes do load, e `fw_data` é o dado dele na posição dos bytes, como a memória devolveria a palavra |
 | `fence` | `sb_empty` | saída | não há store no buffer (decisão 9, em aberto) |
-| Controle | `flush` | entrada | as entradas *reservada* e *finished* voltam a *livre* e o `tail` recua para o `cmt`; as *completed* ficam. Um `st_commit` do mesmo ciclo é aplicado antes |
+| Controle | `flush` | entrada | as entradas *reservada* e *finished* voltam a *livre* e o `tail` recua para o `commit_ptr`; as *completed* ficam. Um `st_commit` do mesmo ciclo é aplicado antes |
 
 Uma cor que aponta para um store que já saiu do buffer (o `head` passou dela) não seleciona nenhuma entrada: todos os stores mais antigos que o load já estão na memória. Uma entrada *reservada* não entra na busca: o load especula e o load buffer confere depois.
+
+---
+
+## Load buffer: interface do bloco
+
+Módulo `load_buffer` (`rtl/memory/`), com `LB_ENTRIES = 16` entradas. Cada entrada tem um estado (*livre*, *reservada*, *esperando*, *finished*) e, depois que o load executa, o endereço, o `op`, a cor, o `dst_tag`, o `age` e, se estiver esperando, o índice do store que o bloqueia. Dois ponteiros com bit de volta: `tail` (próxima entrada a reservar) e `head` (o load mais antigo, o próximo a fazer commit).
+
+O load buffer não lê a memória nem devolve o dado. Ele recebe o resultado de cada execução de load (já com a resposta da busca no store buffer), decide se o load termina ou espera, guarda o necessário para a checagem de violação e oferece de volta os loads que podem ser reemitidos. Quem lê a memória, escolhe entre o dado da memória e o do forwarding e devolve o `lsu_resp` é o caminho do load (card de memória 6).
+
+| Grupo | Sinal | Direção | Comportamento |
+|---|---|---|---|
+| Dispatch | `lb_alloc[W]` | entrada | as entradas a partir do `tail` passam a *reservada*; o `tail` avança pelo número de bits altos |
+| | `lb_free`, `lb_tail` | saída | entradas livres e `tail` do começo do ciclo |
+| Execução do load | `ex_valid`, `ex_idx`, `ex_addr`, `ex_op`, `ex_color`, `ex_dst_tag`, `ex_age` | entrada | um load (sem exceção) executou neste ciclo: da AGU de load ou reemitido pelo próprio load buffer |
+| | `ex_fw_match`, `ex_fw_full`, `ex_fw_idx` | entrada | a resposta da busca no store buffer para esse load |
+| | `ex_done` | saída | o load termina neste ciclo: sem store mais antigo que se sobreponha (lê a memória) ou com um que o cobre inteiro (forwarding). A entrada passa a *finished* |
+| | | | com cobertura parcial (`ex_fw_match && !ex_fw_full`), `ex_done = 0`: a entrada passa a *esperando*, com `ex_fw_idx` como o store que a bloqueia |
+| Store que saiu | `ret_valid`, `ret_idx` | entrada | do store buffer. Toda entrada *esperando* por `ret_idx` fica pronta para reemissão. Um load que decide esperar no mesmo ciclo em que o seu store sai já fica pronto |
+| Reemissão | `rq_valid`, `rq_ready` | saída, entrada | o load pronto mais antigo (pelo `age`) é oferecido; com `rq_ready = 1` ele volta a *reservada* até executar de novo pela porta de execução |
+| | `rq_idx`, `rq_addr`, `rq_op`, `rq_color`, `rq_dst_tag`, `rq_age` | saída | o que o load precisa para executar de novo |
+| Execução do store | `sx_valid`, `sx_addr`, `sx_op`, `sx_age` | entrada | a AGU de store executou um store (sem exceção) neste ciclo |
+| Violação | `viol_valid`, `viol_age` | saída | combinacional. Algum load *finished* mais novo que o store (pelo `age`) se sobrepõe a ele, ou o load que termina neste mesmo ciclo pela porta de execução. `viol_age` é a idade do store, para o ROB marcar a entrada dele |
+| ROB | `ld_commit[W]` | entrada | o `head` avança pelo número de bits altos; as entradas voltam a *livre* |
+| Controle | `flush` | entrada | todas as entradas sem commit voltam a *livre* (`tail` = `head`, depois do `ld_commit` do mesmo ciclo) |
+
+Uma entrada *esperando* ou *reservada* não entra na checagem de violação: o load ainda não leu nada, e quando ler vai encontrar o store na busca. A porta `viol_*` ainda não tem quem a receba: o flush de violação do `retire_team` segue em aberto (decisão 17).
 
 ---
 
