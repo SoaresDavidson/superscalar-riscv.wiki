@@ -207,7 +207,7 @@ Loads e stores saem da `rs_mem` fora de ordem, em vez da emissão em ordem da or
 - **Sinal de violação gerado pelo load buffer:** a checagem é feita no load buffer, e é ele que avisa o ROB, numa porta própria, com a idade do store; o ROB marca a entrada do store e faz o flush no commit dele.
 - **Tamanhos do P6:** store buffer com 12 entradas e load buffer com 16, como parâmetros.
 - **Sem memória virtual:** não há TLB; o endereço da AGU já é físico.
-- **Sem cache, por enquanto:** a memória de dados é um array simples, com uma porta de leitura e uma de escrita (1R1W), palavra de 64 bits com *byte enable* na escrita, conteúdo inicial por `$readmemh` e interface com handshake, para que uma cache possa entrar depois no mesmo lugar. Detalhes em [[Memory]], seção "Cache e hierarquia".
+- **Sem cache, por enquanto:** a memória de dados é uma memória simples e **síncrona** (dado pelo menos um ciclo depois do endereço), com uma porta de leitura e uma de escrita (1R1W), palavra de 64 bits com *byte enable* na escrita, conteúdo inicial por `$readmemh` (só na simulação) e interface com handshake, para que uma cache possa entrar depois no mesmo lugar. Na síntese, duas macros SRAM do sky130 (OpenRAM, `sky130_sram_2kbyte_1rw1r_32x512_8`) formam a palavra de 64 bits. Detalhes em [[Memory]], seções "Cache e hierarquia" e "Caminho do load e memória de dados".
 
 - **Motivo**: loads costumam abrir cadeias de dependência; executá-los cedo adianta as instruções que dependem deles.
 - **Custo**: load buffer e store buffer com busca associativa, e um tipo de flush que o ROB ainda não tem.

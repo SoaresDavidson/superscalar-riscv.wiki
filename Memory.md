@@ -6,7 +6,7 @@ Trata loads e stores: cálculo de endereço, acesso à cache de dados e ordenaç
 
 Atender os acessos à memória na largura do núcleo, respeitando as dependências entre loads e stores, que, ao contrário das dependências de registrador, só são conhecidas em tempo de execução.
 
-Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques*, págs. 262–279). Estado atual no código: a [AGU](Execute#agu) está implementada; o `core` já expõe as portas do Memory (`rtl/core/README.md`, seção Memory), mas o bloco em si ainda não existe.
+Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques*, págs. 262–279). Estado atual no código: as duas [AGUs](Execute#agu), o `store_buffer` e o `load_buffer` estão implementados; o `core` já expõe as portas do Memory (`rtl/core/README.md`, seção Memory), mas os buffers ainda não estão ligados nele, e a memória de dados e o caminho do load (card de memória 6) ainda não existem.
 
 ## Sumário
 
@@ -38,6 +38,11 @@ Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques
   - [Commit e flush](#commit-e-flush)
 - [Store buffer: interface do bloco](#store-buffer-interface-do-bloco)
 - [Load buffer: interface do bloco](#load-buffer-interface-do-bloco)
+- [Caminho do load e memória de dados](#caminho-do-load-e-memória-de-dados)
+  - [Memória de dados síncrona](#memória-de-dados-síncrona)
+  - [Caminho do load: `load_pipe`](#caminho-do-load-load_pipe)
+  - [Por que o load não perde um store](#por-que-o-load-não-perde-um-store)
+  - [Testes](#testes)
 - [Caminho de dados](#caminho-de-dados)
 - [Unidades e tamanhos](#unidades-e-tamanhos)
   - [Duas AGUs: uma para load, outra para store](#duas-agus-uma-para-load-outra-para-store-decisão-17)
@@ -202,12 +207,12 @@ A cache de dados L1 é pequena e rápida, de 1 ciclo quando acerta. Uma falta bu
 
 Atenção à nomenclatura: Hennessy & Patterson chamam de *upper level* o nível perto do processador; Smith & Sohi (*The Microarchitecture of Superscalar Processors*) chamam esse mesmo nível de *lower level*. Nesta wiki, use "L1" ou "nível mais próximo do núcleo".
 
-**Neste núcleo, por enquanto, não há cache** (decisão 17): a memória de dados é um array simples, e todo acesso responde em latência fixa, como se fosse sempre um hit. Requisitos para trocar por uma cache depois sem reescrever o Memory:
+**Neste núcleo, por enquanto, não há cache** (decisão 17): a memória de dados é uma memória simples, **síncrona** (o dado sai pelo menos um ciclo depois do endereço), como se todo acesso fosse um hit. Requisitos para trocar por uma cache depois sem reescrever o Memory:
 
-- **Uma porta de leitura e uma de escrita (1R1W).** Load e store não disputam acesso, então não é preciso árbitro de prioridade: o store *completed* do `head` grava no ciclo seguinte.
-- **Palavra de 64 bits com *byte enable* na escrita.** Uma máscara de 8 bits (`wstrb`), calculada de `addr[2:0]` e do tamanho, diz quais bytes mudam (`SB`, `SH`, `SW`, `SD`). A leitura devolve a palavra inteira; a extensão de sinal ou de zero escolhe os bytes. Little-endian (decisão 8).
-- **Interface com handshake** (`req_valid`/`req_ready` e `resp_valid`), sem o Memory contar ciclos fixos. Uma cache entra depois no mesmo lugar, com hit em 1 ciclo e miss em N.
-- **Conteúdo inicial** carregado com `$readmemh`.
+- **Uma porta de leitura e uma de escrita (1R1W).** Load e store só disputam o mesmo doubleword no mesmo ciclo; nesse caso a escrita espera um ciclo (ver [Memória de dados síncrona](#memória-de-dados-síncrona)).
+- **Palavra de 64 bits com *byte enable* na escrita.** Uma máscara de 8 bits (`wr_strb`), calculada de `addr[2:0]` e do tamanho, diz quais bytes mudam (`SB`, `SH`, `SW`, `SD`). A leitura devolve a palavra inteira; a extensão de sinal ou de zero escolhe os bytes. Little-endian (decisão 8).
+- **Interface com handshake** (`rd_valid`/`rd_ready` e `rd_resp_valid`), sem o Memory contar ciclos fixos. Uma cache entra depois no mesmo lugar, com hit em 1 ciclo e miss em N.
+- **Conteúdo inicial** carregado com `$readmemh`, só na simulação: na síntese para ASIC o `initial` é ignorado.
 
 Sem cache, não existem hit e miss, missed load queue nem L2, e um load nunca espera por miss.
 
@@ -455,6 +460,122 @@ O load buffer não lê a memória nem devolve o dado. Ele recebe o resultado de 
 | Controle | `flush` | entrada | todas as entradas sem commit voltam a *livre* (`tail` = `head`, depois do `ld_commit` do mesmo ciclo) |
 
 Uma entrada *esperando* ou *reservada* não entra na checagem de violação: o load ainda não leu nada, e quando ler vai encontrar o store na busca. A porta `viol_*` ainda não tem quem a receba: o flush de violação do `retire_team` segue em aberto (decisão 17).
+
+---
+
+## Caminho do load e memória de dados
+
+Card de memória 6. Dois módulos novos em `rtl/memory/`:
+
+- `data_mem`: a memória de dados, 1R1W, síncrona;
+- `load_pipe`: o caminho do load. Escolhe o load que executa, consulta o store buffer, lê a memória, monta o dado e devolve o `lsu_resp`.
+
+Ligar os quatro blocos (`store_buffer`, `load_buffer`, `load_pipe`, `data_mem`) entre si e no `core` é o card 8.
+
+### Memória de dados síncrona
+
+A leitura é registrada: o endereço aceito no ciclo N devolve o dado no ciclo N + L, com L ≥ 1. É a forma da SRAM que a síntese pode usar. No fluxo do LibreLane (ASIC, sky130), o Yosys não gera SRAM: um array em SystemVerilog vira um flip-flop por bit e um mux de leitura (4 KB dariam 32768 flip-flops). A memória de verdade vem de uma macro pronta, e as macros do sky130 (geradas pelo OpenRAM) são síncronas.
+
+| Grupo | Sinal | Direção | Comportamento |
+|---|---|---|---|
+| Leitura | `rd_valid`, `rd_ready` | entrada, saída | pedido de leitura; aceito quando os dois estão altos |
+| | `rd_addr` | entrada | endereço alinhado em 8 bytes |
+| | `rd_resp_valid`, `rd_resp_data` | saída | a palavra de 64 bits lida, L ciclos depois do aceite. Sem `ready`: quem pediu precisa guardar a resposta |
+| Escrita | `wr_valid`, `wr_ready` | entrada, saída | as mesmas portas do `store_buffer` |
+| | `wr_addr`, `wr_data`, `wr_strb` | entrada | palavra alinhada, dado na posição dos bytes, máscara de 8 bits |
+
+Contrato:
+
+1. As respostas de leitura saem na ordem em que os pedidos foram aceitos.
+2. Uma escrita aceita no ciclo N é vista por toda leitura aceita no ciclo N + 1 ou depois.
+3. **Leitura e escrita no mesmo doubleword, no mesmo ciclo: a escrita espera** (`wr_ready = 0`) e a leitura passa, que é a prioridade ao load de [Dá prioridade ao load](#dá-prioridade-ao-load). A macro devolve um valor indefinido quando as duas portas usam o mesmo endereço no mesmo ciclo (o modelo do OpenRAM avisa o conflito). Ler o valor antigo é correto: se o store muda algum byte que o load lê, a busca no store buffer já tratou o caso (forwarding ou espera), e o load nem pede a leitura.
+4. O flush não chega à memória: uma leitura aceita sempre responde, e quem pediu descarta a resposta.
+
+Duas implementações com as mesmas portas:
+
+| Arquivo | Uso | Latência e `rd_ready` | Conteúdo inicial |
+|---|---|---|---|
+| `data_mem.sv` | simulação | parâmetro `LAT` ≥ 1; nos testes, `rd_ready` pode cair ao acaso | `$readmemh` |
+| `data_mem_sram.sv` | síntese (LibreLane) | L = 1; `rd_ready` sempre 1 | nenhum |
+
+O `data_mem_sram` usa duas macros `sky130_sram_2kbyte_1rw1r_32x512_8` lado a lado, a primeira com os bytes 0 a 3 da palavra e a segunda com os bytes 4 a 7. Total: 512 doublewords (4 KB), endereço `addr[11:3]`. Cada macro tem uma porta de leitura e escrita e uma só de leitura:
+
+- porta 0 (RW) só escreve: `web0 = 0`, `csb0 = !(wr_valid && wr_ready)`, `wmask0` = metade de `wr_strb`;
+- porta 1 (R) é a leitura do load: `csb1 = !(rd_valid && rd_ready)`.
+
+Os arquivos da macro (GDS, LEF, `.lib`, modelo Verilog) estão no PDK, em `sky130A/libs.ref/sky130_sram_macros/`. A configuração do LibreLane (`MACROS`, posição das instâncias, `PDN_MACRO_CONNECTIONS`) entra com a síntese do Memory, não neste card.
+
+O `data_mem` de simulação usa só os bits de endereço que cabem na profundidade (parâmetro `DEPTH`, 512 por padrão, igual à macro).
+
+### Caminho do load: `load_pipe`
+
+Dois estágios.
+
+**E1: escolha e decisão** (combinacional, no ciclo em que o load chega):
+
+1. **Fonte.** Um load reemitido pelo load buffer (`rq_*`) ou um load novo da AGU de load. Com os dois, entra o mais antigo pelo `age`; o outro recebe `ready = 0` e tenta de novo no ciclo seguinte. Um load da AGU com exceção não entra no caminho: recebe `ready = 1` e é ignorado, porque a exceção vai ao ROB pela porta 2 do `completion`.
+2. **Busca no store buffer** com o endereço, o `op` e a cor do load (`fw_*`).
+3. **Decisão**, pela resposta da busca:
+
+   | Busca | Caminho | O load é aceito quando |
+   |---|---|---|
+   | `fw_match = 0` | pede a leitura (`rd_valid`) | `rd_ready = 1` e E2 livre |
+   | `fw_full = 1` | não lê a memória; E2 recebe `fw_data` | E2 livre |
+   | `fw_match && !fw_full` | não lê nem ocupa E2; o load buffer põe a entrada em *esperando* | sempre |
+
+4. **No ciclo do aceite**, e só nele: `ex_valid` vai ao load buffer com a resposta da busca, e o `ready` da fonte sobe. Assim a busca e o pedido de leitura usam o mesmo estado do store buffer. Enquanto o load não é aceito, a AGU o segura (back-pressure) e a busca se repete a cada ciclo.
+
+`rd_valid` depende só do load em E1 e da busca, nunca de `rd_ready`.
+
+**E2: espera e resposta.** Um registrador com `op`, `addr[2:0]`, `dst_tag`, `age`, o bit de forwarding e o dado (do forwarding ou guardado da memória).
+
+- O dado chega por `rd_resp_valid` (memória) ou já está lá (forwarding). Uma resposta da memória que chega com `lsu_resp_ready = 0` fica guardada no registrador.
+- A montagem desloca a palavra por `8 * addr[2:0]`, corta pelo tamanho e estende o sinal (`LB`, `LH`, `LW`) ou completa com zeros (`LBU`, `LHU`, `LWU`); `LD` usa a palavra inteira. O `fw_data` já vem na posição dos bytes, como a memória devolveria, e passa pela mesma montagem. A função (`load_extract`) fica no `memory_pkg`.
+- `lsu_resp_valid` sobe com o dado pronto. `lsu_resp` leva o dado em `result`, o `dst_tag`, o `age`, `wr_en = 1` e `exception = 0`.
+- E2 libera quando `lsu_resp_valid && lsu_resp_ready`; E1 pode ocupá-lo no mesmo ciclo.
+
+**Uma leitura por vez.** E2 fica ocupado até responder. Com L = 1 e `lsu_resp_ready = 1`, sai um load por ciclo, porque E1 aceita no ciclo em que E2 libera. Com L maior, os loads esperam em E1. Várias leituras em voo são o caso da cache não bloqueante, fora deste card.
+
+**Flush.**
+
+- E1 não aceita nada (`ex_valid = 0`) e E2 esvazia; `lsu_resp_valid` fica em 0 no ciclo do flush.
+- Uma leitura aceita antes do flush ainda vai responder (contrato 4). Um bit `drop` marca isso: a próxima `rd_resp_valid` é descartada, e E1 não pede leitura enquanto `drop = 1`. Como as respostas vêm em ordem e só há uma leitura em voo, a resposta descartada é sempre a do load cancelado.
+
+| Grupo | Sinal | Direção | Comportamento |
+|---|---|---|---|
+| AGU de load | `agu_valid`, `agu_ready` | entrada, saída | resposta da AGU de load. No `core`, o `resp_ready` da AGU passa a ser o `ready` do `completion` (porta 2, exceção) E este `agu_ready` (card 8) |
+| | `agu_resp`, `agu_op`, `agu_lsq_idx`, `agu_color` | entrada | endereço em `result`, `dst_tag`, `age`, exceção; tamanho e sinal; entrada no load buffer; cor |
+| Reemissão | `rq_valid`, `rq_ready`, `rq_idx`, `rq_addr`, `rq_op`, `rq_color`, `rq_dst_tag`, `rq_age` | entrada, saída | as portas `rq_*` do load buffer |
+| Store buffer | `fw_addr`, `fw_op`, `fw_color` | saída | o load em E1 |
+| | `fw_match`, `fw_full`, `fw_data`, `fw_idx` | entrada | resposta da busca, no mesmo ciclo |
+| Load buffer | `ex_valid`, `ex_idx`, `ex_addr`, `ex_op`, `ex_color`, `ex_dst_tag`, `ex_age`, `ex_fw_match`, `ex_fw_full`, `ex_fw_idx` | saída | o load aceito neste ciclo e a resposta da busca para ele. O `ex_done` do load buffer segue a mesma regra da tabela de decisão e não volta para o `load_pipe` |
+| Memória | `rd_valid`, `rd_ready`, `rd_addr` | saída, entrada, saída | pedido de leitura |
+| | `rd_resp_valid`, `rd_resp_data` | entrada | resposta da leitura |
+| Completion | `lsu_resp_valid`, `lsu_resp_ready`, `lsu_resp` | saída, entrada, saída | porta 3 do ROB e write-back do load |
+| Controle | `flush` | entrada | descarta E1, E2 e a leitura em voo |
+
+### Por que o load não perde um store
+
+A leitura é aceita num ciclo e o dado chega depois. No meio, stores podem sair do store buffer e escrever na memória. Para cada store que escreve no doubleword do load:
+
+- **Mais antigo que o load, ainda no store buffer no ciclo do aceite, com bytes em comum.** A busca o encontra: forwarding (cobre tudo) ou espera (cobre parte). O load nem pede a leitura.
+- **Mais antigo, já fora do store buffer antes do aceite.** Escreveu num ciclo anterior, e a leitura vê a escrita (contrato 2).
+- **Mais antigo, saindo no ciclo do aceite.** Com bytes em comum, a busca ainda o vê nesse ciclo; se o load decide esperar por ele, o load buffer já o deixa pronto para reemissão (`ex_wake_now`). Sem bytes em comum e no mesmo doubleword, a escrita espera um ciclo (contrato 3), e os bytes do load são iguais antes e depois dela.
+- **Mais antigo, ainda sem endereço.** A busca não o vê, e o load especula. Quando o store executar, o load buffer detecta a violação.
+- **Mais novo que o load.** Só escreve depois do próprio commit, que vem depois do commit do load, que vem depois da resposta.
+
+### Testes
+
+`tb/unit/data_mem_tb.sv` e `tb/unit/load_pipe_tb.sv`, a partir do card 6:
+
+- todos os tamanhos e sinais (`LB`, `LBU`, `LH`, `LHU`, `LW`, `LWU`, `LD`), em cada posição do doubleword;
+- byte enable em cada posição na escrita;
+- load e store no mesmo ciclo, no mesmo doubleword e em doublewords diferentes (contrato 3);
+- os três casos da decisão: sem match, forwarding, cobertura parcial;
+- reemissão e load novo no mesmo ciclo: entra o mais antigo;
+- `lsu_resp_ready = 0` com a resposta da memória chegando;
+- flush com leitura em voo e com load em E2;
+- o mesmo teste com `LAT = 1` e com uma latência maior, com `rd_ready` caindo ao acaso, e o mesmo resultado nos dois.
 
 ---
 
