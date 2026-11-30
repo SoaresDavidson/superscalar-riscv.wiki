@@ -6,7 +6,7 @@ Trata loads e stores: cálculo de endereço, acesso à cache de dados e ordenaç
 
 Atender os acessos à memória na largura do núcleo, respeitando as dependências entre loads e stores, que, ao contrário das dependências de registrador, só são conhecidas em tempo de execução.
 
-Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques*, págs. 262–279). Estado atual no código: as duas [AGUs](Execute#agu), o `store_buffer` e o `load_buffer` estão implementados; o `core` já expõe as portas do Memory (`rtl/core/README.md`, seção Memory), mas os buffers ainda não estão ligados nele, e a memória de dados e o caminho do load (card de memória 6) ainda não existem.
+Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques*, págs. 262–279). Estado atual no código: as duas [AGUs](Execute#agu), o `store_buffer`, o `load_buffer`, o `load_pipe` e a memória de dados (`data_mem`, e `data_mem_sram` sobre as macros do sky130) estão implementados em `rtl/memory/`; o `core` já expõe as portas do Memory (`rtl/core/README.md`, seção Memory), mas esses blocos ainda não estão ligados nele (card de memória 8).
 
 ## Sumário
 
