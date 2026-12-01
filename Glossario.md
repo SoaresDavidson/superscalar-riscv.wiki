@@ -110,6 +110,66 @@ Siglas e termos usados na wiki, nos READMEs e no código. Em ordem alfabética d
 | **`agu_is_load`** | A resposta da AGU é de um load (o load só termina quando o dado volta). |
 | **`DEEP2`** | Parâmetro que escolhe a variante do `retire_team`. |
 
+### Prefixos e sufixos
+
+Um sinal costuma ter a forma `<grupo>_<campo>`: o prefixo diz a que porta ou evento o sinal pertence, e o campo diz o que ele carrega (`ex_addr` é o endereço do load que executa; `reissue_age` é a idade do load reemitido). Os mesmos campos aparecem em vários grupos: `_valid`, `_ready`, `_addr`, `_op`, `_idx`, `_age`, `_dst_tag`, `_color`, `_data`.
+
+**Prefixos de grupo no Memory** (`rtl/memory/`):
+
+| Prefixo | Significa | Exemplos |
+|---|---|---|
+| `sb_` / `lb_` | store buffer / load buffer, na interface com o Dispatch | `sb_alloc`, `sb_free`, `sb_tail`, `lb_alloc` |
+| `st_` | store: a resposta da AGU de store no `store_buffer`, ou o commit de stores | `st_valid`, `st_data`, `st_idx`, `st_commit` |
+| `ld_` | load: o commit de loads | `ld_commit` |
+| `ex_` | *execution*: o load que executa neste ciclo e a resposta da busca para ele, do `load_pipe` para o `load_buffer` | `ex_valid`, `ex_addr`, `ex_fw_full`, `ex_done` |
+| `reissue_` | *reissue*: o load que o `load_buffer` oferece para executar de novo | `reissue_valid`, `reissue_ready`, `reissue_addr` |
+| `sx_` | *store execution*: o store que a AGU executa, visto pelo `load_buffer` para checar violação | `sx_valid`, `sx_addr`, `sx_age` |
+| `fw_` | *forwarding*: a busca de um load no `store_buffer` e a resposta dela | `fw_addr`, `fw_color`, `fw_match`, `fw_full`, `fw_data` |
+| `ret_` | *retired*: o store que saiu do `store_buffer` (gravou na memória) neste ciclo | `ret_valid`, `ret_idx` |
+| `viol_` | violação de ordem de memória, do `load_buffer` para o ROB | `viol_valid`, `viol_age` |
+| `wr_` / `rd_` | porta de escrita / de leitura da memória de dados | `wr_strb`, `rd_addr`, `rd_resp_valid` |
+| `lsu_` | a interface do Memory com o resto do núcleo (*Load/Store Unit*) | `lsu_resp`, `lsu_ready` |
+| `lsq_` | índice numa das filas (*Load/Store Queue*): store buffer ou load buffer | `lsq_idx_t`, `agu_lsq_idx` |
+| `agu_ld_` / `agu_st_` | saída da AGU de load / de store | `agu_ld_resp`, `agu_st_store_data` |
+| `ent_` | array com um elemento por entrada: `ent_x[i]` é o campo `x` da entrada `i` | `ent_state`, `ent_addr`, `ent_st_blocking_idx` |
+| `e1_` | o load no estágio E1 do `load_pipe`: o reemitido ou o da AGU, o que o `pick_reissue` escolheu | `e1_addr`, `e1_age` |
+| `e2_` | registrador do estágio E2 do `load_pipe` | `e2_valid`, `e2_data` |
+
+Atenção a `rd_`: no Memory é a porta de leitura da memória; em `rd_tag`/`rd_data` do `core` são as portas de leitura do PRF; e `rd` sozinho é o registrador de destino da instrução RISC-V.
+
+**Outros prefixos de grupo:**
+
+| Prefixo | Significa | Exemplos |
+|---|---|---|
+| `ren_` | rename, na interface com o Dispatch | `ren_rs_ready` |
+| `rob_` | ROB | `rob_alloc` |
+| `wb_` | write-back (o CDB) | `wb_valid`, `wb_tag`, `wb_data` |
+
+**Sufixos e convenções:**
+
+| Forma | Significa | Exemplos |
+|---|---|---|
+| `_valid` / `_ready` | os dois lados do handshake | `rd_valid`, `rd_ready` |
+| `_go` | o handshake aconteceu: `valid && ready`, a transferência sai nesta borda | `rd_go`, `wr_go` |
+| `_resp` | resposta de uma unidade | `agu_resp`, `lsu_resp`, `rd_resp_data` |
+| `_q` | saída de registrador (o valor guardado, visto um ciclo depois) | `valid_q`, `stall_q` |
+| `_next` | o valor que o registrador vai receber na próxima borda | `head_next`, `commit_ptr_next` |
+| `_idx` | índice numa fila ou tabela | `st_idx`, `fw_idx` |
+| `_ptr` | ponteiro de fila com bit de volta | `commit_ptr`, `sb_ptr_t` |
+| `_tail` / `_head` | fim (onde aloca) / começo (o mais antigo) de uma fila | `sb_tail`, `lb_tail` |
+| `_free` / `_alloc` | entradas livres / alocação neste ciclo | `sb_free`, `lb_alloc` |
+| `_cand` | candidato a usar um recurso, antes do árbitro | `agu_cand`, `ld_cand` |
+| `_t` | tipo (`typedef`) | `uop_t`, `fu_resp_t`, `sb_ptr_t` |
+| `_pkg` | package | `execute_pkg`, `memory_pkg` |
+| `_W` | largura em bits | `TAG_W`, `SB_PTR_W` |
+| `_ENTRIES` | número de entradas de uma estrutura | `SB_ENTRIES`, `LB_ENTRIES` |
+| `n_` | contagem | `n_alloc`, `n_commit` |
+| `S_` | estado de uma máquina de estados ou de uma entrada | `S_FREE`, `S_WAIT`, `S_FIN` |
+| `g_` | bloco `generate` | `g_view`, `g_half` |
+| `u_` | instância de módulo | `u_agu_ld`, `u_sram` |
+| `unused_` | fio que só junta bits sem uso, para o lint não reclamar | `unused_resp`, `unused_dout0` |
+| `b` no final | sinal ativo em nível baixo (*bar*), nas macros SRAM | `csb0`, `web0` |
+
 ## Ferramentas e verificação
 
 | Termo | O que é |

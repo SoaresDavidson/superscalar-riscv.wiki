@@ -452,8 +452,8 @@ O load buffer não lê a memória nem devolve o dado. Ele recebe o resultado de 
 | | `ex_done` | saída | o load termina neste ciclo: sem store mais antigo que se sobreponha (lê a memória) ou com um que o cobre inteiro (forwarding). A entrada passa a *finished* |
 | | | | com cobertura parcial (`ex_fw_match && !ex_fw_full`), `ex_done = 0`: a entrada passa a *esperando*, com `ex_fw_idx` como o store que a bloqueia |
 | Store que saiu | `ret_valid`, `ret_idx` | entrada | do store buffer. Toda entrada *esperando* por `ret_idx` fica pronta para reemissão. Um load que decide esperar no mesmo ciclo em que o seu store sai já fica pronto |
-| Reemissão | `rq_valid`, `rq_ready` | saída, entrada | o load pronto mais antigo (pelo `age`) é oferecido; com `rq_ready = 1` ele volta a *reservada* até executar de novo pela porta de execução |
-| | `rq_idx`, `rq_addr`, `rq_op`, `rq_color`, `rq_dst_tag`, `rq_age` | saída | o que o load precisa para executar de novo |
+| Reemissão | `reissue_valid`, `reissue_ready` | saída, entrada | o load pronto mais antigo (pelo `age`) é oferecido; com `reissue_ready = 1` ele volta a *reservada* até executar de novo pela porta de execução |
+| | `reissue_idx`, `reissue_addr`, `reissue_op`, `reissue_color`, `reissue_dst_tag`, `reissue_age` | saída | o que o load precisa para executar de novo |
 | Execução do store | `sx_valid`, `sx_addr`, `sx_op`, `sx_age` | entrada | a AGU de store executou um store (sem exceção) neste ciclo |
 | Violação | `viol_valid`, `viol_age` | saída | combinacional. Algum load *finished* mais novo que o store (pelo `age`) se sobrepõe a ele, ou o load que termina neste mesmo ciclo pela porta de execução. `viol_age` é a idade do store, para o ROB marcar a entrada dele |
 | ROB | `ld_commit[W]` | entrada | o `head` avança pelo número de bits altos; as entradas voltam a *livre* |
@@ -513,7 +513,7 @@ Dois estágios.
 
 **E1: escolha e decisão** (combinacional, no ciclo em que o load chega):
 
-1. **Fonte.** Um load reemitido pelo load buffer (`rq_*`) ou um load novo da AGU de load. Com os dois, entra o mais antigo pelo `age`; o outro recebe `ready = 0` e tenta de novo no ciclo seguinte. Um load da AGU com exceção não entra no caminho: recebe `ready = 1` e é ignorado, porque a exceção vai ao ROB pela porta 2 do `completion`.
+1. **Fonte.** Um load reemitido pelo load buffer (`reissue_*`) ou um load novo da AGU de load. Com os dois, entra o mais antigo pelo `age`; o outro recebe `ready = 0` e tenta de novo no ciclo seguinte. Um load da AGU com exceção não entra no caminho: recebe `ready = 1` e é ignorado, porque a exceção vai ao ROB pela porta 2 do `completion`.
 2. **Busca no store buffer** com o endereço, o `op` e a cor do load (`fw_*`).
 3. **Decisão**, pela resposta da busca:
 
@@ -545,7 +545,7 @@ Dois estágios.
 |---|---|---|---|
 | AGU de load | `agu_valid`, `agu_ready` | entrada, saída | resposta da AGU de load. No `core`, o `resp_ready` da AGU passa a ser o `ready` do `completion` (porta 2, exceção) E este `agu_ready` (card 8) |
 | | `agu_resp`, `agu_op`, `agu_lsq_idx`, `agu_color` | entrada | endereço em `result`, `dst_tag`, `age`, exceção; tamanho e sinal; entrada no load buffer; cor |
-| Reemissão | `rq_valid`, `rq_ready`, `rq_idx`, `rq_addr`, `rq_op`, `rq_color`, `rq_dst_tag`, `rq_age` | entrada, saída | as portas `rq_*` do load buffer |
+| Reemissão | `reissue_valid`, `reissue_ready`, `reissue_idx`, `reissue_addr`, `reissue_op`, `reissue_color`, `reissue_dst_tag`, `reissue_age` | entrada, saída | as portas `reissue_*` do load buffer |
 | Store buffer | `fw_addr`, `fw_op`, `fw_color` | saída | o load em E1 |
 | | `fw_match`, `fw_full`, `fw_data`, `fw_idx` | entrada | resposta da busca, no mesmo ciclo |
 | Load buffer | `ex_valid`, `ex_idx`, `ex_addr`, `ex_op`, `ex_color`, `ex_dst_tag`, `ex_age`, `ex_fw_match`, `ex_fw_full`, `ex_fw_idx` | saída | o load aceito neste ciclo e a resposta da busca para ele. O `ex_done` do load buffer segue a mesma regra da tabela de decisão e não volta para o `load_pipe` |
