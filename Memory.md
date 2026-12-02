@@ -45,7 +45,7 @@ Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques
   - [Testes](#testes)
 - [Caminho de dados](#caminho-de-dados)
 - [Unidades e tamanhos](#unidades-e-tamanhos)
-  - [Duas AGUs: uma para load, outra para store](#duas-agus-uma-para-load-outra-para-store-decisão-17)
+  - [Uma AGU para loads e stores](#uma-agu-para-loads-e-stores-decisão-17)
   - [Tamanho dos buffers](#tamanho-dos-buffers-decisão-17)
 
 ---
@@ -149,15 +149,15 @@ Os loads têm uma fila equivalente, o **load buffer**. O *finished load buffer* 
 
    | | Checagem de violação | Acordar loads esperando |
    |---|---|---|
-   | Quando | a AGU de store executa | um store sai do store buffer (*retired*) |
+   | Quando | a AGU executa um store | um store sai do store buffer (*retired*) |
    | Compara | endereço e tamanho do store × dos loads | índice do store que saiu × motivo da espera de cada load |
    | Entradas | *finished* | *esperando* |
    | Resultado | sinal de violação para o ROB | os loads com match são reemitidos e leem a memória de novo |
 
-   **Buscas em paralelo.** Cada busca compara todas as entradas no mesmo ciclo, e as buscas são circuitos separados, disparados por eventos diferentes: a busca de forwarding no store buffer (AGU de load executa), a checagem de violação (AGU de store executa), a de acordar (store sai do store buffer) e o comparador de load e store no mesmo ciclo. Todas podem acontecer no mesmo ciclo. Como há uma AGU de load, uma AGU de store e uma porta de escrita, cada uma acontece no máximo uma vez por ciclo e cada CAM precisa de uma só porta de busca. Dois cuidados:
+   **Buscas em paralelo.** Cada busca compara todas as entradas no mesmo ciclo, e as buscas são circuitos separados, disparados por eventos diferentes: a busca de forwarding no store buffer (um load executa no `load_pipe`), a checagem de violação (a AGU executa um store), a de acordar (store sai do store buffer) e o comparador de load e store no mesmo ciclo. Todas podem acontecer no mesmo ciclo. Como há um caminho de load, uma AGU e uma porta de escrita, cada uma acontece no máximo uma vez por ciclo e cada CAM precisa de uma só porta de busca. Dois cuidados:
 
    - **Load que decide esperar no ciclo em que o store sai.** A busca de acordar daquele ciclo só vê loads que já estavam esperando; o load que entra em *esperando* no mesmo ciclo esperaria por um store que nunca mais sai e ficaria travado. Ao decidir esperar, o load compara o motivo com o store que sai naquele ciclo; se for o mesmo, não espera e já pode ser reemitido.
-   - **Load reemitido disputa a AGU de load** (ou a porta de leitura da memória) com os loads novos da `rs_mem`. Um árbitro dá prioridade ao mais antigo, em geral o reemitido, para garantir que ele avance.
+   - **Load reemitido disputa o caminho do load** (`load_pipe`) com os loads novos que saem da AGU. Um árbitro dá prioridade ao mais antigo, em geral o reemitido, para garantir que ele avance.
 4. **Ser limpo no flush**: toda entrada sem commit é liberada.
 
 O que ele não faz: não fornece dado (quem faz forwarding é o store buffer) e não escreve na memória. No P6, o LB também vigia escritas de outros processadores (*snoop*); aqui não é preciso, porque há um só núcleo e não há dispositivos mapeados em memória.
@@ -396,7 +396,7 @@ A AGU registra os campos laterais junto com a resposta, como já faz com o `resp
 | `resp_lsq_idx` | `agu_lsq_idx` | índice da entrada no store buffer ou no load buffer |
 | `resp_color` | `agu_color` | cor do load |
 
-Com as duas AGUs da decisão 17, cada uma tem o seu conjunto: a de store não precisa de `resp_color`, e a de load não precisa de `resp_store_data`.
+A AGU é uma só, para loads e stores (decisão 17): `resp_store_data` só vale num store, e `resp_color` só num load.
 
 Ao receber a resposta, o Memory escreve endereço, dado e `op` na entrada `lsq_idx`, que passa de *reservada* a *finished* (store) ou executa o load (load). Uma resposta com exceção não preenche a entrada: ela fica *reservada* até o flush do trap.
 
@@ -422,7 +422,7 @@ Módulo `store_buffer` (`rtl/memory/`), com `SB_ENTRIES = 12` entradas. Cada ent
 |---|---|---|---|
 | Dispatch | `sb_alloc[W]` | entrada | as entradas a partir do `tail` passam a *reservada*; o `tail` avança pelo número de bits altos |
 | | `sb_free`, `sb_tail` | saída | entradas livres e `tail` do começo do ciclo |
-| AGU de store | `st_valid`, `st_resp`, `st_data`, `st_op`, `st_idx` | entrada | grava endereço (`result`), dado e `op` na entrada `st_idx`, que passa a *finished*. Com exceção, nada é gravado. Sem `ready`: a reserva garante o lugar |
+| AGU (store) | `st_valid`, `st_resp`, `st_data`, `st_op`, `st_idx` | entrada | grava endereço (`result`), dado e `op` na entrada `st_idx`, que passa a *finished*. Com exceção, nada é gravado. Sem `ready`: a reserva garante o lugar |
 | ROB | `st_commit[W]` | entrada | o `commit_ptr` avança pelo número de bits altos; as entradas passam a *completed*. O `retire_team` faz commit de no máximo um store por ciclo |
 | | `lsu_ready` | saída | sempre 1: o commit só move um ponteiro |
 | Memória de dados | `wr_valid`, `wr_ready` | saída, entrada | a entrada *completed* do `head` grava quando `wr_ready = 1`, uma por ciclo; o `head` avança e a entrada volta a *livre* |
@@ -447,14 +447,14 @@ O load buffer não lê a memória nem devolve o dado. Ele recebe o resultado de 
 |---|---|---|---|
 | Dispatch | `lb_alloc[W]` | entrada | as entradas a partir do `tail` passam a *reservada*; o `tail` avança pelo número de bits altos |
 | | `lb_free`, `lb_tail` | saída | entradas livres e `tail` do começo do ciclo |
-| Execução do load | `ex_valid`, `ex_idx`, `ex_addr`, `ex_op`, `ex_color`, `ex_dst_tag`, `ex_age` | entrada | um load (sem exceção) executou neste ciclo: da AGU de load ou reemitido pelo próprio load buffer |
+| Execução do load | `ex_valid`, `ex_idx`, `ex_addr`, `ex_op`, `ex_color`, `ex_dst_tag`, `ex_age` | entrada | um load (sem exceção) executou neste ciclo: da AGU ou reemitido pelo próprio load buffer |
 | | `ex_fw_match`, `ex_fw_full`, `ex_fw_idx` | entrada | a resposta da busca no store buffer para esse load |
 | | `ex_done` | saída | o load termina neste ciclo: sem store mais antigo que se sobreponha (lê a memória) ou com um que o cobre inteiro (forwarding). A entrada passa a *finished* |
 | | | | com cobertura parcial (`ex_fw_match && !ex_fw_full`), `ex_done = 0`: a entrada passa a *esperando*, com `ex_fw_idx` como o store que a bloqueia |
 | Store que saiu | `ret_valid`, `ret_idx` | entrada | do store buffer. Toda entrada *esperando* por `ret_idx` fica pronta para reemissão. Um load que decide esperar no mesmo ciclo em que o seu store sai já fica pronto |
 | Reemissão | `reissue_valid`, `reissue_ready` | saída, entrada | o load pronto mais antigo (pelo `age`) é oferecido; com `reissue_ready = 1` ele volta a *reservada* até executar de novo pela porta de execução |
 | | `reissue_idx`, `reissue_addr`, `reissue_op`, `reissue_color`, `reissue_dst_tag`, `reissue_age` | saída | o que o load precisa para executar de novo |
-| Execução do store | `sx_valid`, `sx_addr`, `sx_op`, `sx_age` | entrada | a AGU de store executou um store (sem exceção) neste ciclo |
+| Execução do store | `sx_valid`, `sx_addr`, `sx_op`, `sx_age` | entrada | a AGU executou um store (sem exceção) neste ciclo |
 | Violação | `viol_valid`, `viol_age` | saída | combinacional. Algum load *finished* mais novo que o store (pelo `age`) se sobrepõe a ele, ou o load que termina neste mesmo ciclo pela porta de execução. `viol_age` é a idade do store, para o ROB marcar a entrada dele |
 | ROB | `ld_commit[W]` | entrada | o `head` avança pelo número de bits altos; as entradas voltam a *livre* |
 | Controle | `flush` | entrada | todas as entradas sem commit voltam a *livre* (`tail` = `head`, depois do `ld_commit` do mesmo ciclo) |
@@ -513,7 +513,7 @@ Dois estágios.
 
 **E1: escolha e decisão** (combinacional, no ciclo em que o load chega):
 
-1. **Fonte.** Um load reemitido pelo load buffer (`reissue_*`) ou um load novo da AGU de load. Com os dois, entra o mais antigo pelo `age`; o outro recebe `ready = 0` e tenta de novo no ciclo seguinte. Um load da AGU com exceção não entra no caminho: recebe `ready = 1` e é ignorado, porque a exceção vai ao ROB pela porta 2 do `completion`.
+1. **Fonte.** Um load reemitido pelo load buffer (`reissue_*`) ou um load novo da AGU. Com os dois, entra o mais antigo pelo `age`; o outro recebe `ready = 0` e tenta de novo no ciclo seguinte. Um load da AGU com exceção não entra no caminho: recebe `ready = 1` e é ignorado, porque a exceção vai ao ROB pela porta 2 do `completion`.
 2. **Busca no store buffer** com o endereço, o `op` e a cor do load (`fw_*`).
 3. **Decisão**, pela resposta da busca:
 
@@ -543,7 +543,7 @@ Dois estágios.
 
 | Grupo | Sinal | Direção | Comportamento |
 |---|---|---|---|
-| AGU de load | `agu_valid`, `agu_ready` | entrada, saída | resposta da AGU de load. No `core`, o `resp_ready` da AGU passa a ser o `ready` do `completion` (porta 2, exceção) E este `agu_ready` (card 8) |
+| AGU (load) | `agu_valid`, `agu_ready` | entrada, saída | resposta da AGU com um load. No `core`, o `resp_ready` da AGU passa a ser o `ready` do `completion` (porta 2, exceção) E este `agu_ready` (card 8) |
 | | `agu_resp`, `agu_op`, `agu_lsq_idx`, `agu_color` | entrada | endereço em `result`, `dst_tag`, `age`, exceção; tamanho e sinal; entrada no load buffer; cor |
 | Reemissão | `reissue_valid`, `reissue_ready`, `reissue_idx`, `reissue_addr`, `reissue_op`, `reissue_color`, `reissue_dst_tag`, `reissue_age` | entrada, saída | as portas `reissue_*` do load buffer |
 | Store buffer | `fw_addr`, `fw_op`, `fw_color` | saída | o load em E1 |
@@ -589,22 +589,16 @@ Linhas tracejadas: não implementado (TLB) ou opcional (missed load queue). Font
 
 ## Unidades e tamanhos
 
-### Duas AGUs: uma para load, outra para store (decisão 17)
+### Uma AGU para loads e stores (decisão 17)
 
-Como no P6, o núcleo tem uma AGU só para loads e outra só para stores. A `rs_mem` emite até um load e um store por ciclo.
+O núcleo tem uma AGU só, para loads e stores, por recomendação do professor Ivan. Antes eram duas, uma para cada tipo, como no P6.
 
-- A média de instruções de memória por ciclo, com largura 3, costuma ficar perto de 1; com uma AGU, rajadas de loads esperavam stores na RS e vice-versa.
-- Os stores entram no store buffer um por ciclo, e só uma busca associativa de load acontece por ciclo.
-- Só a AGU de store repassa o dado (`agu_store_data`, etapa 1). A AGU de load usa só `src1`.
+- A `rs_mem` emite um acesso por ciclo: **loads primeiro** e, entre dois loads (ou entre dois stores), o mais antigo pelo `age`. Loads costumam abrir cadeias de dependência; um store parado não atrasa ninguém, porque só escreve na memória depois do commit.
+- A AGU usa duas portas de leitura do PRF (`src1` e `src2`; num load, `src2` é `x0`), e `READ_N` fica em 6.
+- A AGU responde ao ROB pela porta 2 da `completion` por todo store e por um load com exceção de desalinhamento; o `resp_is_load` diz qual é o caso. Não há disputa pela porta.
+- Vazão: um acesso à memória por ciclo. Com largura 3, a média de instruções de memória por ciclo costuma ficar perto de 1, mas rajadas de loads e stores passam a esperar na `rs_mem`.
 
-Custos:
-
-- portas de leitura do PRF: mais 2 para a AGU de store (`src1` e `src2`); a AGU de load usa 1;
-- emissão de até 2 instruções por ciclo na `rs_mem` (um load e um store);
-- mais uma porta de resposta para o ROB (`ROB_N`), porque as duas AGUs respondem: a de store, para terminar o store e marcar violação; a de load, só com exceção de desalinhamento;
-- a memória de dados 1R1W já atende um load e um store por ciclo, sem disputa.
-
-**Load e store executando no mesmo ciclo.** Se o store e um load mais novo com o mesmo endereço executam no mesmo ciclo, nenhuma das duas buscas vê a outra: o store ainda não está *finished* no store buffer quando o load procura, e o load ainda não está *finished* no load buffer quando o store faz a checagem de violação. O erro passaria sem ser detectado. A checagem do store também precisa comparar com o load que executa no mesmo ciclo (um comparador a mais, entre as duas AGUs); havendo sobreposição e o load sendo mais novo, conta como violação.
+**Load e store executando no mesmo ciclo.** Com uma AGU, um store e um load novo nunca saem dela no mesmo ciclo, mas um load **reemitido** pelo load buffer pode executar no `load_pipe` no ciclo em que a AGU executa um store. Nesse caso nenhuma das duas buscas vê a outra: o store ainda não está *finished* no store buffer quando o load procura, e o load ainda não está *finished* no load buffer quando o store faz a checagem de violação. A checagem do store também compara com o load que executa no mesmo ciclo (o `ex_viol` do `load_buffer`); havendo sobreposição e o load sendo mais novo, conta como violação.
 
 ### Tamanho dos buffers (decisão 17)
 

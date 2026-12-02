@@ -186,7 +186,7 @@ O dispatch devolve para cada fonte só `src*_tag` e `src_ready`. O valor não sa
 
 - **Motivo**: sintetizado em sky130 a 25 ns, o caminho `rs` -> mapa -> `value[]` -> bypass -> `src*_data` era o crítico, e as 6 portas de dados do dispatch somavam-se às 6 portas `read_tag` (12 muxes 64:1 de 64 bits sobre flip-flops).
 - **Custo**: a Reservation Station não captura o valor no dispatch; operandos prontos são lidos no issue, o que pede portas de leitura no caminho do issue. A página [[Dispatch]] descreve a captura de valor na RS como no livro; neste projeto a RS guarda tag e ready.
-- **Em aberto**: quantas portas de leitura (`READ_N`) e em que ciclo o issue as usa. Proposta implementada: `READ_N = 7` (2 da ALU, 2 da Branch Unit, 1 da AGU de load, 2 da AGU de store, decisão 17), lidas no mesmo ciclo da emissão.
+- **Em aberto**: quantas portas de leitura (`READ_N`) e em que ciclo o issue as usa. Proposta implementada: `READ_N = 6` (2 da ALU, 2 da Branch Unit, 2 da AGU, decisão 17), lidas no mesmo ciclo da emissão.
 
 ## 17. Memória: loads e stores emitidos fora de ordem
 
@@ -202,7 +202,7 @@ Loads e stores saem da `rs_mem` fora de ordem, em vez da emissão em ordem da or
   1. O store é uma uop e uma entrada de RS, e só sai com `src1` e `src2` prontos. A AGU repassa o dado por uma porta nova, `agu_store_data`; o `fu_resp_t` não muda.
   2. Só se as violações medidas nos testes pesarem: o [[Dispatch]] separa o store em STA (endereço, pela AGU) e STD (dado, da RS direto para o store buffer), como no P6. O Decode continua gerando uma uop por store.
 - **Descartado:** separar o store em duas uops no Decode, porque um bundle com store teria mais uops que os `W` slots e cada store ocuparia dois slots de rename, dispatch e commit.
-- **Duas AGUs, uma para load e outra para store**, como no P6. A `rs_mem` emite até um load e um store por ciclo. A checagem de violação do store também compara com o load que executa no mesmo ciclo, porque nenhuma das duas buscas enxerga a outra nesse caso.
+- **Uma AGU para loads e stores**, por recomendação do professor Ivan (dezembro de 2026). A `rs_mem` emite um acesso por ciclo: loads primeiro e, entre dois loads ou dois stores, o mais antigo. Antes o projeto tinha duas AGUs, uma para load e outra para store, como no P6. A checagem de violação do store também compara com o load que executa no mesmo ciclo pelo caminho do load (um load reemitido pelo load buffer), porque nenhuma das duas buscas enxerga a outra nesse caso.
 - **Load que não pode terminar espera no load buffer**, como no P6, e não volta para a `rs_mem`. O load buffer o reemite quando o store que bloqueia sai do store buffer (segunda busca associativa, pelo índice do store).
 - **Sinal de violação gerado pelo load buffer:** a checagem é feita no load buffer, e é ele que avisa o ROB, numa porta própria, com a idade do store; o ROB marca a entrada do store e faz o flush no commit dele.
 - **Tamanhos do P6:** store buffer com 12 entradas e load buffer com 16, como parâmetros.

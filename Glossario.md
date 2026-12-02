@@ -119,7 +119,7 @@ Um sinal costuma ter a forma `<grupo>_<campo>`: o prefixo diz a que porta ou eve
 | Prefixo | Significa | Exemplos |
 |---|---|---|
 | `sb_` / `lb_` | store buffer / load buffer, na interface com o Dispatch | `sb_alloc`, `sb_free`, `sb_tail`, `lb_alloc` |
-| `st_` | store: a resposta da AGU de store no `store_buffer`, ou o commit de stores | `st_valid`, `st_data`, `st_idx`, `st_commit` |
+| `st_` | store: a resposta da AGU com um store, no `store_buffer`, ou o commit de stores | `st_valid`, `st_data`, `st_idx`, `st_commit` |
 | `ld_` | load: o commit de loads | `ld_commit` |
 | `ex_` | *execution*: o load que executa neste ciclo e a resposta da busca para ele, do `load_pipe` para o `load_buffer` | `ex_valid`, `ex_addr`, `ex_fw_full`, `ex_done` |
 | `reissue_` | *reissue*: o load que o `load_buffer` oferece para executar de novo | `reissue_valid`, `reissue_ready`, `reissue_addr` |
@@ -130,7 +130,7 @@ Um sinal costuma ter a forma `<grupo>_<campo>`: o prefixo diz a que porta ou eve
 | `wr_` / `rd_` | porta de escrita / de leitura da memória de dados | `wr_strb`, `rd_addr`, `rd_resp_valid` |
 | `lsu_` | a interface do Memory com o resto do núcleo (*Load/Store Unit*) | `lsu_resp`, `lsu_ready` |
 | `lsq_` | índice numa das filas (*Load/Store Queue*): store buffer ou load buffer | `lsq_idx_t`, `agu_lsq_idx` |
-| `agu_ld_` / `agu_st_` | saída da AGU de load / de store | `agu_ld_resp`, `agu_st_store_data` |
+| `agu_` | saída da AGU (uma só, para loads e stores) | `agu_resp`, `agu_store_data`, `agu_op` |
 | `ent_` | array com um elemento por entrada: `ent_x[i]` é o campo `x` da entrada `i` | `ent_state`, `ent_addr`, `ent_st_blocking_idx` |
 | `e1_` | o load no estágio E1 do `load_pipe`: o reemitido ou o da AGU, o que o `pick_reissue` escolheu | `e1_addr`, `e1_age` |
 | `e2_` | registrador do estágio E2 do `load_pipe` | `e2_valid`, `e2_data` |
@@ -166,7 +166,7 @@ Atenção a `rd_`: no Memory é a porta de leitura da memória; em `rd_tag`/`rd_
 | `n_` | contagem | `n_alloc`, `n_commit` |
 | `S_` | estado de uma máquina de estados ou de uma entrada | `S_FREE`, `S_WAIT`, `S_FIN` |
 | `g_` | bloco `generate` | `g_view`, `g_half` |
-| `u_` | instância de módulo | `u_agu_ld`, `u_sram` |
+| `u_` | instância de módulo | `u_agu`, `u_sram` |
 | `unused_` | fio que só junta bits sem uso, para o lint não reclamar | `unused_resp`, `unused_dout0` |
 | `b` no final | sinal ativo em nível baixo (*bar*), nas macros SRAM | `csb0`, `web0` |
 
