@@ -6,7 +6,7 @@ Trata loads e stores: cálculo de endereço, acesso à cache de dados e ordenaç
 
 Atender os acessos à memória na largura do núcleo, respeitando as dependências entre loads e stores, que, ao contrário das dependências de registrador, só são conhecidas em tempo de execução.
 
-Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques*, págs. 262–279). Estado atual no código: as duas [AGUs](Execute#agu), o `store_buffer`, o `load_buffer`, o `load_pipe` e a memória de dados (`data_mem`, e `data_mem_sram` sobre as macros do sky130) estão implementados em `rtl/memory/`; o `core` já expõe as portas do Memory (`rtl/core/README.md`, seção Memory), mas esses blocos ainda não estão ligados nele (card de memória 8).
+Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques*, págs. 262–279). Estado atual no código: a [AGU](Execute#agu), o `store_buffer`, o `load_buffer`, o `load_pipe` e a memória de dados (`data_mem`, e `data_mem_sram` sobre as macros do sky130) estão implementados em `rtl/memory/`. O `core` instancia o `store_buffer`, o `load_buffer` e o `load_pipe`; a memória de dados fica fora, nas portas `dmem_*` (seção [Memory no core](#memory-no-core)). Falta o flush de violação no ROB (decisão 17, em aberto).
 
 ## Sumário
 
@@ -43,6 +43,7 @@ Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques
   - [Caminho do load: `load_pipe`](#caminho-do-load-load_pipe)
   - [Por que o load não perde um store](#por-que-o-load-não-perde-um-store)
   - [Testes](#testes)
+- [Memory no core](#memory-no-core)
 - [Caminho de dados](#caminho-de-dados)
 - [Unidades e tamanhos](#unidades-e-tamanhos)
   - [Uma AGU para loads e stores](#uma-agu-para-loads-e-stores-decisão-17)
@@ -470,7 +471,7 @@ Card de memória 6. Dois módulos novos em `rtl/memory/`:
 - `data_mem`: a memória de dados, 1R1W, síncrona;
 - `load_pipe`: o caminho do load. Escolhe o load que executa, consulta o store buffer, lê a memória, monta o dado e devolve o `lsu_resp`.
 
-Ligar os quatro blocos (`store_buffer`, `load_buffer`, `load_pipe`, `data_mem`) entre si e no `core` é o card 8.
+A ligação dos blocos entre si e no `core` está em [Memory no core](#memory-no-core).
 
 ### Memória de dados síncrona
 
@@ -543,7 +544,7 @@ Dois estágios.
 
 | Grupo | Sinal | Direção | Comportamento |
 |---|---|---|---|
-| AGU (load) | `agu_valid`, `agu_ready` | entrada, saída | resposta da AGU com um load. No `core`, o `resp_ready` da AGU passa a ser o `ready` do `completion` (porta 2, exceção) E este `agu_ready` (card 8) |
+| AGU (load) | `agu_valid`, `agu_ready` | entrada, saída | resposta da AGU com um load. No `core`, o `resp_ready` da AGU é o `ready` do `completion` (porta 2, exceção) E, num load, este `agu_ready` |
 | | `agu_resp`, `agu_op`, `agu_lsq_idx`, `agu_color` | entrada | endereço em `result`, `dst_tag`, `age`, exceção; tamanho e sinal; entrada no load buffer; cor |
 | Reemissão | `reissue_valid`, `reissue_ready`, `reissue_idx`, `reissue_addr`, `reissue_op`, `reissue_color`, `reissue_dst_tag`, `reissue_age` | entrada, saída | as portas `reissue_*` do load buffer |
 | Store buffer | `fw_addr`, `fw_op`, `fw_color` | saída | o load em E1 |
@@ -576,6 +577,37 @@ A leitura é aceita num ciclo e o dado chega depois. No meio, stores podem sair 
 - `lsu_resp_ready = 0` com a resposta da memória chegando;
 - flush com leitura em voo e com load em E2;
 - o mesmo teste com `LAT = 1` e com uma latência maior, com `rd_ready` caindo ao acaso, e o mesmo resultado nos dois.
+
+---
+
+## Memory no core
+
+O `core` (`rtl/core/core.sv`) instancia o `store_buffer`, o `load_buffer` e o `load_pipe`. A memória de dados fica fora, como a de instruções: o `core` expõe as portas do `data_mem` com o prefixo `dmem_` (leitura do `load_pipe`, escrita do `store_buffer`). Na simulação, o testbench liga ali um `data_mem`; na síntese, entra o `data_mem_sram`.
+
+| Origem | Destino | Sinais |
+|---|---|---|
+| Dispatch | `store_buffer`, `load_buffer` | `sb_alloc`, `lb_alloc`; de volta, `sb_free`, `sb_tail`, `lb_free`, `lb_tail` |
+| AGU, store | `store_buffer` | `st_valid` = resposta da AGU aceita, não é load e não há flush; `st_resp`, `st_data`, `st_op`, `st_idx` |
+| AGU, store sem exceção | `load_buffer` | `sx_valid`, `sx_addr`, `sx_op`, `sx_age` (checagem de violação) |
+| AGU, load | `load_pipe` | `agu_valid` = resposta da AGU com load; `agu_resp`, `agu_op`, `agu_lsq_idx`, `agu_color` |
+| `load_pipe` | AGU | `resp_ready` da AGU = `!agu_is_load` ou `agu_ready` do `load_pipe` (o `completion` está sempre pronto) |
+| `load_pipe` | `store_buffer` | busca: `fw_addr`, `fw_op`, `fw_color`; resposta `fw_match`, `fw_full`, `fw_data`, `fw_idx` |
+| `load_pipe` | `load_buffer` | `ex_*`, o load aceito no ciclo e a resposta da busca |
+| `load_buffer` | `load_pipe` | `reissue_*` |
+| `store_buffer` | `load_buffer` | `ret_valid`, `ret_idx` |
+| `load_pipe` | `completion` | `lsu_resp_valid`, `lsu_resp` (porta 3 do ROB, barramento de write-back 2) |
+| ROB | `store_buffer`, `load_buffer` | `st_commit`, `ld_commit`, `flush`; de volta, `lsu_ready` do `store_buffer` |
+| `load_buffer` | porta do `core` | `viol_valid`, `viol_age` como `mem_viol_valid`, `mem_viol_age`, sem receptor |
+
+O `ex_done` do `load_buffer` e o `sb_empty` do `store_buffer` ficam desligados: o `load_pipe` toma a mesma decisão pela busca, e o `fence` segue em aberto (decisão 9).
+
+**Load para `x0`.** O `load_pipe` responde sempre com `wr_en = 1` e conta com `dst_tag = 0` num load para `x0`. Para isso o `PRFRename` dá a tag 0 a todo slot que não aloca tag (sem destino ou `rd = x0`). Antes ele entregava a próxima tag livre, que depois ia para outro registrador, e o valor do load caía nela.
+
+**Violação.** Sem o flush de violação no ROB, um load que lê antes de um store mais antigo do mesmo endereço fica com o valor velho. Os testbenches tratam `mem_viol_valid = 1` como falha. No `core_isa_tb`, `store_then_load` falha por isso: o store e os loads do mesmo endereço ficam prontos juntos na `rs_mem`, e os loads saem primeiro.
+
+### Teste de integração
+
+`tb/integration/core_tb.sv`, com `DEEP2` = 0 e 1 e latência de leitura `MEM_LAT` = 1, 5 e 50 (o `data_mem` não tem latência 0). O programa tem loads de todos os tamanhos e sinais, load para `x0`, load com endereço vindo de outro load, store seguido de load no mesmo endereço (forwarding e cobertura parcial com reemissão), 15 loads esperando um `SB` (load buffer cheio), 14 stores (store buffer cheio) e um `LD` desalinhado com loads em voo atrás dele (flush). Para o store executar antes do load do mesmo endereço, a base do load vem de contas sobre o dado do store. O testbench confere o fluxo de commit e a memória de dados final contra um modelo de referência, e exige que forwarding, reemissão, os dois buffers cheios e uma leitura em voo no flush tenham acontecido. Os buffers cheios e a leitura no flush só são exigidos com `MEM_LAT >= 20`: com memória rápida, os loads terminam antes de encher o buffer.
 
 ---
 
