@@ -6,7 +6,7 @@ Trata loads e stores: cálculo de endereço, acesso à cache de dados e ordenaç
 
 Atender os acessos à memória na largura do núcleo, respeitando as dependências entre loads e stores, que, ao contrário das dependências de registrador, só são conhecidas em tempo de execução.
 
-Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques*, págs. 262–279). Estado atual no código: a [AGU](Execute#agu), o `store_buffer`, o `load_buffer`, o `load_pipe` e a memória de dados (`data_mem`, e `data_mem_sram` sobre as macros do sky130) estão implementados em `rtl/memory/`. O `core` instancia o `store_buffer`, o `load_buffer` e o `load_pipe`; a memória de dados fica fora, nas portas `dmem_*` (seção [Memory no core](#memory-no-core)). Falta o flush de violação no ROB (decisão 17, em aberto).
+Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques*, págs. 262–279). Estado atual no código: a [AGU](Execute#agu), o `store_buffer`, o `load_buffer`, o `load_pipe` e a memória de dados (`data_mem`, e `data_mem_sram` sobre as macros do sky130) estão implementados em `rtl/memory/`. O `core` instancia o `store_buffer`, o `load_buffer` e o `load_pipe`; a memória de dados fica fora, nas portas `dmem_*` (seção [Memory no core](#memory-no-core)). O ROB faz o flush de violação (decisão 17, [[Retirement]]).
 
 ## Sumário
 
@@ -306,7 +306,7 @@ A solução do livro (fig. 5.36) é especular:
    3. o Fetch recomeça em `pc_do_store + 4`, a instrução seguinte ao store;
    4. o load é buscado de novo e lê o valor certo, do store buffer ou da cache.
 
-   Recomeçar no PC do load estaria errado com flush total: as instruções entre o store e o load também são descartadas e seriam puladas. O ROB não precisa saber qual load falhou, só que algum falhou. Hoje o `retire_team` só faz flush por desvio mal previsto e por exceção (que vai para o `mtvec`); falta esse tipo de flush, sem trap, e a porta que recebe o sinal de violação do load buffer (`viol_valid` e a idade do store). Depois, com flush seletivo por idade (o mesmo que a Branch Unit vai precisar), dá para descartar só o load e os mais novos e recomeçar no PC do load, sem refazer as instruções corretas entre os dois; isso exige guardar o PC do load no load buffer.
+   Recomeçar no PC do load estaria errado com flush total: as instruções entre o store e o load também são descartadas e seriam puladas. O ROB não precisa saber qual load falhou, só que algum falhou. O `retire_team` recebe o sinal na porta `viol_valid`/`viol_age` e faz esse flush sem trap. Depois, com flush seletivo por idade (o mesmo que a Branch Unit vai precisar), dá para descartar só o load e os mais novos e recomeçar no PC do load, sem refazer as instruções corretas entre os dois; isso exige guardar o PC do load no load buffer.
 6. **Flush.** As entradas mais novas que a instrução do flush saem do load buffer e da parte *finished* do store buffer; a parte *completed* fica.
 
 ### Outras
@@ -460,7 +460,7 @@ O load buffer não lê a memória nem devolve o dado. Ele recebe o resultado de 
 | ROB | `ld_commit[W]` | entrada | o `head` avança pelo número de bits altos; as entradas voltam a *livre* |
 | Controle | `flush` | entrada | todas as entradas sem commit voltam a *livre* (`tail` = `head`, depois do `ld_commit` do mesmo ciclo) |
 
-Uma entrada *esperando* ou *reservada* não entra na checagem de violação: o load ainda não leu nada, e quando ler vai encontrar o store na busca. A porta `viol_*` ainda não tem quem a receba: o flush de violação do `retire_team` segue em aberto (decisão 17).
+Uma entrada *esperando* ou *reservada* não entra na checagem de violação: o load ainda não leu nada, e quando ler vai encontrar o store na busca. No `core`, a porta `viol_*` vai ao `retire_team`.
 
 ---
 
@@ -597,13 +597,13 @@ O `core` (`rtl/core/core.sv`) instancia o `store_buffer`, o `load_buffer` e o `l
 | `store_buffer` | `load_buffer` | `ret_valid`, `ret_idx` |
 | `load_pipe` | `completion` | `lsu_resp_valid`, `lsu_resp` (porta 3 do ROB, barramento de write-back 2) |
 | ROB | `store_buffer`, `load_buffer` | `st_commit`, `ld_commit`, `flush`; de volta, `lsu_ready` do `store_buffer` |
-| `load_buffer` | porta do `core` | `viol_valid`, `viol_age` como `mem_viol_valid`, `mem_viol_age`, sem receptor |
+| `load_buffer` | `retire_team` | `viol_valid`, `viol_age` (copiados em `mem_viol_valid`, `mem_viol_age`, só para observação) |
 
 O `ex_done` do `load_buffer` e o `sb_empty` do `store_buffer` ficam desligados: o `load_pipe` toma a mesma decisão pela busca, e o `fence` segue em aberto (decisão 9).
 
 **Load para `x0`.** O `load_pipe` responde sempre com `wr_en = 1` e conta com `dst_tag = 0` num load para `x0`. Para isso o `PRFRename` dá a tag 0 a todo slot que não aloca tag (sem destino ou `rd = x0`). Antes ele entregava a próxima tag livre, que depois ia para outro registrador, e o valor do load caía nela.
 
-**Violação.** Sem o flush de violação no ROB, um load que lê antes de um store mais antigo do mesmo endereço fica com o valor velho. Os testbenches tratam `mem_viol_valid = 1` como falha. No `core_isa_tb`, `store_then_load` falha por isso: o store e os loads do mesmo endereço ficam prontos juntos na `rs_mem`, e os loads saem primeiro.
+**Violação.** O ROB marca o store e, no commit dele, faz flush e recomeça em `pc_do_store + 4`. Os testbenches contam as violações em vez de tratá-las como falha. O `core_tb` força uma e confere o valor relido, e o `store_then_load` do `core_isa_tb` passa.
 
 ### Teste de integração
 

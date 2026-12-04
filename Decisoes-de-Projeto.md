@@ -205,14 +205,14 @@ Loads e stores saem da `rs_mem` fora de ordem, em vez da emissão em ordem da or
 - **Uma AGU para loads e stores**, por recomendação do professor Ivan (dezembro de 2026). A `rs_mem` emite um acesso por ciclo: loads primeiro e, entre dois loads ou dois stores, o mais antigo. Antes o projeto tinha duas AGUs, uma para load e outra para store, como no P6. A checagem de violação do store também compara com o load que executa no mesmo ciclo pelo caminho do load (um load reemitido pelo load buffer), porque nenhuma das duas buscas enxerga a outra nesse caso.
 - **Load que não pode terminar espera no load buffer**, como no P6, e não volta para a `rs_mem`. O load buffer o reemite quando o store que bloqueia sai do store buffer (segunda busca associativa, pelo índice do store).
 - **Sinal de violação gerado pelo load buffer:** a checagem é feita no load buffer, e é ele que avisa o ROB, numa porta própria, com a idade do store; o ROB marca a entrada do store e faz o flush no commit dele.
+- **Flush de violação no ROB:** o `retire_team` recebe `viol_valid` e `viol_age` (a idade do store) e marca a entrada do store com um bit próprio, separado do de exceção, porque a violação chega no mesmo ciclo em que o store completa e a marca de exceção só vale para entradas ainda não completas. O store marcado faz commit como qualquer store; as instruções mais novas do mesmo grupo não fazem commit, o flush é total e o Fetch recomeça em `pc_do_store + 4`, sem trap (`mepc`, `mcause` e `mtval` não mudam). Se o store também tem exceção, vale a exceção. Entre violação e desvio mal previsto, o mais antigo define o flush. Flush seletivo, recomeçando no PC do load, fica para quando houver flush por idade.
 - **Tamanhos do P6:** store buffer com 12 entradas e load buffer com 16, como parâmetros.
 - **Sem memória virtual:** não há TLB; o endereço da AGU já é físico.
 - **Sem cache, por enquanto:** a memória de dados é uma memória simples e **síncrona** (dado pelo menos um ciclo depois do endereço), com uma porta de leitura e uma de escrita (1R1W), palavra de 64 bits com *byte enable* na escrita, conteúdo inicial por `$readmemh` (só na simulação) e interface com handshake, para que uma cache possa entrar depois no mesmo lugar. Na síntese, duas macros SRAM do sky130 (OpenRAM, `sky130_sram_2kbyte_1rw1r_32x512_8`) formam a palavra de 64 bits. Detalhes em [[Memory]], seções "Cache e hierarquia" e "Caminho do load e memória de dados".
 
 - **Motivo**: loads costumam abrir cadeias de dependência; executá-los cedo adianta as instruções que dependem deles.
-- **Custo**: load buffer e store buffer com busca associativa, e um tipo de flush que o ROB ainda não tem.
+- **Custo**: load buffer e store buffer com busca associativa, e um tipo de flush a mais no ROB, sem trap.
 - **Em aberto**:
-  - o flush de violação no `retire_team`, que hoje só faz flush por desvio e por exceção. Com o flush total do núcleo, a proposta é: o store faz commit, o ROB descarta tudo atrás dele e o Fetch recomeça em `pc_do_store + 4`, sem trap. Flush seletivo, recomeçando no PC do load, fica para quando houver flush por idade;
   - na etapa 2, como o STD avisa o ROB que terminou;
   - o tipo de cache, quando a memória de dados simples for trocada por uma;
   - o tratamento de `fence`, que continua na decisão 9.
