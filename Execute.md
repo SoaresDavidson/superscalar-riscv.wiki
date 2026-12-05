@@ -56,7 +56,7 @@ Operação combinacional seguida de um registrador de saída. O segundo operando
 
 ### Branch Unit
 
-Compara `src1`/`src2` (com ou sem sinal), calcula o alvo (`pc + imm`, ou `src1 + imm` para `jalr`) e compara com a predição do Fetch. Em erro, ativa `redirect` (`valid`, `pc`, `age`) para o [[Pipeline-Control]].
+Resolve `beq`/`bne`/`blt`/`bge`/`bltu`/`bgeu` (comparação de `src1` e `src2` em `XLEN` bits, com ou sem sinal; alvo `pc + imm`) e `jalr` (alvo `src1 + imm` com o bit 0 zerado; link `pc + 4`). Compara o PC correto com o previsto pelo Fetch (`pc + 4` quando `pred_taken = 0`) e, em erro, ativa `redirect` (`valid`, `pc`, `age`) para o ROB, no mesmo ciclo da resposta. Um alvo tomado desalinhado gera *instruction address misaligned*. Contrato em `rtl/execute/README.md`.
 
 ### AGU
 
