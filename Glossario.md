@@ -121,13 +121,13 @@ Um sinal costuma ter a forma `<grupo>_<campo>`: o prefixo diz a que porta ou eve
 | `sb_` / `lb_` | store buffer / load buffer, na interface com o Dispatch | `sb_alloc`, `sb_free`, `sb_tail`, `lb_alloc` |
 | `st_` | store: a resposta da AGU com um store, no `store_buffer`, ou o commit de stores | `st_valid`, `st_data`, `st_idx`, `st_commit` |
 | `ld_` | load: o commit de loads | `ld_commit` |
-| `ex_` | *execution*: o load que executa neste ciclo e a resposta da busca para ele, do `load_pipe` para o `load_buffer` | `ex_valid`, `ex_addr`, `ex_fw_full`, `ex_done` |
-| `reissue_` | *reissue*: o load que o `load_buffer` oferece para executar de novo | `reissue_valid`, `reissue_ready`, `reissue_addr` |
-| `sx_` | *store execution*: o store que a AGU executa, visto pelo `load_buffer` para checar violação | `sx_valid`, `sx_addr`, `sx_age` |
-| `fw_` | *forwarding*: a busca de um load no `store_buffer` e a resposta dela | `fw_addr`, `fw_color`, `fw_match`, `fw_full`, `fw_data` |
+| `ex_` | *execution*: o load que executa neste ciclo e a resposta da busca para ele, do `load_pipe` para o `load_buffer` | `ex_valid`, `ex.ld.addr`, `ex.fw.full`, `ex_done` |
+| `reissue_` | *reissue*: o load que o `load_buffer` oferece para executar de novo | `reissue_valid`, `reissue_ready`, `reissue.addr` |
+| `sx_` | *store execution*: o store que a AGU executa, visto pelo `load_buffer` para checar violação | `sx_valid`, `sx.addr`, `sx.age` |
+| `fw_` | *forwarding*: a busca de um load no `store_buffer` e a resposta dela | `fw_req.addr`, `fw_req.color`, `fw_resp.match`, `fw_resp.full`, `fw_resp.data` |
 | `ret_` | *retired*: o store que saiu do `store_buffer` (gravou na memória) neste ciclo | `ret_valid`, `ret_idx` |
 | `viol_` | violação de ordem de memória, do `load_buffer` para o ROB | `viol_valid`, `viol_age` |
-| `wr_` / `rd_` | porta de escrita / de leitura da memória de dados | `wr_strb`, `rd_addr`, `rd_resp_valid` |
+| `wr_` / `rd_` | porta de escrita / de leitura da memória de dados | `wr.strb`, `rd_addr`, `rd_resp_valid` |
 | `lsu_` | a interface do Memory com o resto do núcleo (*Load/Store Unit*) | `lsu_resp`, `lsu_ready` |
 | `lsq_` | índice numa das filas (*Load/Store Queue*): store buffer ou load buffer | `lsq_idx_t`, `agu_lsq_idx` |
 | `agu_` | saída da AGU (uma só, para loads e stores) | `agu_resp`, `agu_store_data`, `agu_op` |

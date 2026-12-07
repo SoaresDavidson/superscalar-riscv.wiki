@@ -36,6 +36,7 @@ Referência principal: Shen & Lipasti, seção 5.3 (*Memory Data Flow Techniques
   - [Do dispatch à AGU: o índice viaja com a uop](#do-dispatch-à-agu-o-índice-viaja-com-a-uop)
   - [AGU e Memory](#agu-e-memory)
   - [Commit e flush](#commit-e-flush)
+- [Tipos das ligações (`memory_pkg`)](#tipos-das-ligações-memory_pkg)
 - [Store buffer: interface do bloco](#store-buffer-interface-do-bloco)
 - [Load buffer: interface do bloco](#load-buffer-interface-do-bloco)
 - [Caminho do load e memória de dados](#caminho-do-load-e-memória-de-dados)
@@ -211,7 +212,7 @@ Atenção à nomenclatura: Hennessy & Patterson chamam de *upper level* o nível
 **Neste núcleo, por enquanto, não há cache** (decisão 17): a memória de dados é uma memória simples, **síncrona** (o dado sai pelo menos um ciclo depois do endereço), como se todo acesso fosse um hit. Requisitos para trocar por uma cache depois sem reescrever o Memory:
 
 - **Uma porta de leitura e uma de escrita (1R1W).** Load e store só disputam o mesmo doubleword no mesmo ciclo; nesse caso a escrita espera um ciclo (ver [Memória de dados síncrona](#memória-de-dados-síncrona)).
-- **Palavra de 64 bits com *byte enable* na escrita.** Uma máscara de 8 bits (`wr_strb`), calculada de `addr[2:0]` e do tamanho, diz quais bytes mudam (`SB`, `SH`, `SW`, `SD`). A leitura devolve a palavra inteira; a extensão de sinal ou de zero escolhe os bytes. Little-endian (decisão 8).
+- **Palavra de 64 bits com *byte enable* na escrita.** Uma máscara de 8 bits (`wr.strb`), calculada de `addr[2:0]` e do tamanho, diz quais bytes mudam (`SB`, `SH`, `SW`, `SD`). A leitura devolve a palavra inteira; a extensão de sinal ou de zero escolhe os bytes. Little-endian (decisão 8).
 - **Interface com handshake** (`rd_valid`/`rd_ready` e `rd_resp_valid`), sem o Memory contar ciclos fixos. Uma cache entra depois no mesmo lugar, com hit em 1 ciclo e miss em N.
 - **Conteúdo inicial** carregado com `$readmemh`, só na simulação: na síntese para ASIC o `initial` é ignorado.
 
@@ -411,6 +412,21 @@ Ao receber a resposta, o Memory escreve endereço, dado e `op` na entrada `lsq_i
 
 ---
 
+## Tipos das ligações (`memory_pkg`)
+
+As ligações entre os blocos do Memory usam structs do `memory_pkg`. Cada struct leva só a carga útil: `valid` e `ready` continuam portas separadas, como no `fu_resp_t`.
+
+| Tipo | Campos | Ligação |
+|---|---|---|
+| `ld_info_t` | `idx`, `addr`, `op`, `color`, `dst_tag`, `age` | `load_buffer` → `load_pipe` (reemissão) |
+| `fw_req_t` | `addr`, `op`, `color` | `load_pipe` → `store_buffer` (busca) |
+| `fw_resp_t` | `match`, `full`, `data`, `idx` | `store_buffer` → `load_pipe` (resposta) |
+| `ld_ex_t` | `ld` (`ld_info_t`), `fw` (`fw_resp_t`) | `load_pipe` → `load_buffer` (execução do load) |
+| `st_chk_t` | `addr`, `op`, `age` | AGU → `load_buffer` (checagem de violação) |
+| `dmem_wr_t` | `addr`, `data`, `strb` | `store_buffer` → memória de dados (portas `dmem_wr*` do `core`) |
+
+---
+
 ## Store buffer: interface do bloco
 
 Módulo `store_buffer` (`rtl/memory/`), com `SB_ENTRIES = 12` entradas. Cada entrada tem um estado (*livre*, *reservada*, *finished*, *completed*), o endereço, o dado e o `op`. Três ponteiros com bit de volta, contados módulo 12:
@@ -427,10 +443,10 @@ Módulo `store_buffer` (`rtl/memory/`), com `SB_ENTRIES = 12` entradas. Cada ent
 | ROB | `st_commit[W]` | entrada | o `commit_ptr` avança pelo número de bits altos; as entradas passam a *completed*. O `retire_team` faz commit de no máximo um store por ciclo |
 | | `lsu_ready` | saída | sempre 1: o commit só move um ponteiro |
 | Memória de dados | `wr_valid`, `wr_ready` | saída, entrada | a entrada *completed* do `head` grava quando `wr_ready = 1`, uma por ciclo; o `head` avança e a entrada volta a *livre* |
-| | `wr_addr`, `wr_data`, `wr_strb` | saída | palavra alinhada em 8 bytes; dado deslocado para a posição dos bytes; `wr_strb` (8 bits) de `addr[2:0]` e do tamanho |
+| | `wr` (`dmem_wr_t`) | saída | `addr`: palavra alinhada em 8 bytes; `data`: dado deslocado para a posição dos bytes; `strb` (8 bits): de `addr[2:0]` e do tamanho |
 | Load buffer | `ret_valid`, `ret_idx` | saída | o store `ret_idx` saiu neste ciclo (acorda os loads que esperavam por ele) |
-| Busca do load | `fw_addr`, `fw_op`, `fw_color` | entrada | endereço, tamanho e cor do load |
-| | `fw_match`, `fw_full`, `fw_data`, `fw_idx` | saída | combinacional. Considera as entradas *finished* e *completed* do `head` até a cor. `fw_match`: algum store se sobrepõe ao load. `fw_idx`: o mais novo deles. `fw_full`: esse store cobre todos os bytes do load, e `fw_data` é o dado dele na posição dos bytes, como a memória devolveria a palavra |
+| Busca do load | `fw_req` (`fw_req_t`) | entrada | `addr`, `op` e `color` do load: endereço, tamanho e cor |
+| | `fw_resp` (`fw_resp_t`) | saída | combinacional. Considera as entradas *finished* e *completed* do `head` até a cor. `match`: algum store se sobrepõe ao load. `idx`: o mais novo deles. `full`: esse store cobre todos os bytes do load, e `data` é o dado dele na posição dos bytes, como a memória devolveria a palavra |
 | `fence` | `sb_empty` | saída | não há store no buffer (decisão 9, em aberto) |
 | Controle | `flush` | entrada | as entradas *reservada* e *finished* voltam a *livre* e o `tail` recua para o `commit_ptr`; as *completed* ficam. Um `st_commit` do mesmo ciclo é aplicado antes |
 
@@ -448,14 +464,14 @@ O load buffer não lê a memória nem devolve o dado. Ele recebe o resultado de 
 |---|---|---|---|
 | Dispatch | `lb_alloc[W]` | entrada | as entradas a partir do `tail` passam a *reservada*; o `tail` avança pelo número de bits altos |
 | | `lb_free`, `lb_tail` | saída | entradas livres e `tail` do começo do ciclo |
-| Execução do load | `ex_valid`, `ex_idx`, `ex_addr`, `ex_op`, `ex_color`, `ex_dst_tag`, `ex_age` | entrada | um load (sem exceção) executou neste ciclo: da AGU ou reemitido pelo próprio load buffer |
-| | `ex_fw_match`, `ex_fw_full`, `ex_fw_idx` | entrada | a resposta da busca no store buffer para esse load |
+| Execução do load | `ex_valid`, `ex.ld` (`ld_info_t`) | entrada | um load (sem exceção) executou neste ciclo: da AGU ou reemitido pelo próprio load buffer |
+| | `ex.fw` (`fw_resp_t`) | entrada | a resposta da busca no store buffer para esse load. O load buffer não lê `ex.fw.data` |
 | | `ex_done` | saída | o load termina neste ciclo: sem store mais antigo que se sobreponha (lê a memória) ou com um que o cobre inteiro (forwarding). A entrada passa a *finished* |
-| | | | com cobertura parcial (`ex_fw_match && !ex_fw_full`), `ex_done = 0`: a entrada passa a *esperando*, com `ex_fw_idx` como o store que a bloqueia |
+| | | | com cobertura parcial (`ex.fw.match && !ex.fw.full`), `ex_done = 0`: a entrada passa a *esperando*, com `ex.fw.idx` como o store que a bloqueia |
 | Store que saiu | `ret_valid`, `ret_idx` | entrada | do store buffer. Toda entrada *esperando* por `ret_idx` fica pronta para reemissão. Um load que decide esperar no mesmo ciclo em que o seu store sai já fica pronto |
 | Reemissão | `reissue_valid`, `reissue_ready` | saída, entrada | o load pronto mais antigo (pelo `age`) é oferecido; com `reissue_ready = 1` ele volta a *reservada* até executar de novo pela porta de execução |
-| | `reissue_idx`, `reissue_addr`, `reissue_op`, `reissue_color`, `reissue_dst_tag`, `reissue_age` | saída | o que o load precisa para executar de novo |
-| Execução do store | `sx_valid`, `sx_addr`, `sx_op`, `sx_age` | entrada | a AGU executou um store (sem exceção) neste ciclo |
+| | `reissue` (`ld_info_t`) | saída | o que o load precisa para executar de novo |
+| Execução do store | `sx_valid`, `sx` (`st_chk_t`) | entrada | a AGU executou um store (sem exceção) neste ciclo: `addr`, `op` e `age` dele |
 | Violação | `viol_valid`, `viol_age` | saída | combinacional. Algum load *finished* mais novo que o store (pelo `age`) se sobrepõe a ele, ou o load que termina neste mesmo ciclo pela porta de execução. `viol_age` é a idade do store, para o ROB marcar a entrada dele |
 | ROB | `ld_commit[W]` | entrada | o `head` avança pelo número de bits altos; as entradas voltam a *livre* |
 | Controle | `flush` | entrada | todas as entradas sem commit voltam a *livre* (`tail` = `head`, depois do `ld_commit` do mesmo ciclo) |
@@ -483,7 +499,7 @@ A leitura é registrada: o endereço aceito no ciclo N devolve o dado no ciclo N
 | | `rd_addr` | entrada | endereço alinhado em 8 bytes |
 | | `rd_resp_valid`, `rd_resp_data` | saída | a palavra de 64 bits lida, L ciclos depois do aceite. Sem `ready`: quem pediu precisa guardar a resposta |
 | Escrita | `wr_valid`, `wr_ready` | entrada, saída | as mesmas portas do `store_buffer` |
-| | `wr_addr`, `wr_data`, `wr_strb` | entrada | palavra alinhada, dado na posição dos bytes, máscara de 8 bits |
+| | `wr` (`dmem_wr_t`) | entrada | `addr` alinhado, `data` na posição dos bytes, `strb` de 8 bits |
 
 Contrato:
 
@@ -501,7 +517,7 @@ Duas implementações com as mesmas portas:
 
 O `data_mem_sram` usa duas macros `sky130_sram_2kbyte_1rw1r_32x512_8` lado a lado, a primeira com os bytes 0 a 3 da palavra e a segunda com os bytes 4 a 7. Total: 512 doublewords (4 KB), endereço `addr[11:3]`. Cada macro tem uma porta de leitura e escrita e uma só de leitura:
 
-- porta 0 (RW) só escreve: `web0 = 0`, `csb0 = !(wr_valid && wr_ready)`, `wmask0` = metade de `wr_strb`;
+- porta 0 (RW) só escreve: `web0 = 0`, `csb0 = !(wr_valid && wr_ready)`, `wmask0` = metade de `wr.strb`;
 - porta 1 (R) é a leitura do load: `csb1 = !(rd_valid && rd_ready)`.
 
 Os arquivos da macro (GDS, LEF, `.lib`, modelo Verilog) estão no PDK, em `sky130A/libs.ref/sky130_sram_macros/`. A configuração do LibreLane (`MACROS`, posição das instâncias, `PDN_MACRO_CONNECTIONS`) entra com a síntese do Memory, não neste card.
@@ -520,9 +536,9 @@ Dois estágios.
 
    | Busca | Caminho | O load é aceito quando |
    |---|---|---|
-   | `fw_match = 0` | pede a leitura (`rd_valid`) | `rd_ready = 1` e E2 livre |
-   | `fw_full = 1` | não lê a memória; E2 recebe `fw_data` | E2 livre |
-   | `fw_match && !fw_full` | não lê nem ocupa E2; o load buffer põe a entrada em *esperando* | sempre |
+   | `fw_resp.match = 0` | pede a leitura (`rd_valid`) | `rd_ready = 1` e E2 livre |
+   | `fw_resp.full = 1` | não lê a memória; E2 recebe `fw_resp.data` | E2 livre |
+   | `fw_resp.match && !fw_resp.full` | não lê nem ocupa E2; o load buffer põe a entrada em *esperando* | sempre |
 
 4. **No ciclo do aceite**, e só nele: `ex_valid` vai ao load buffer com a resposta da busca, e o `ready` da fonte sobe. Assim a busca e o pedido de leitura usam o mesmo estado do store buffer. Enquanto o load não é aceito, a AGU o segura (back-pressure) e a busca se repete a cada ciclo.
 
@@ -531,7 +547,7 @@ Dois estágios.
 **E2: espera e resposta.** Um registrador com `op`, `addr[2:0]`, `dst_tag`, `age`, o bit de forwarding e o dado (do forwarding ou guardado da memória).
 
 - O dado chega por `rd_resp_valid` (memória) ou já está lá (forwarding). Uma resposta da memória que chega com `lsu_resp_ready = 0` fica guardada no registrador.
-- A montagem desloca a palavra por `8 * addr[2:0]`, corta pelo tamanho e estende o sinal (`LB`, `LH`, `LW`) ou completa com zeros (`LBU`, `LHU`, `LWU`); `LD` usa a palavra inteira. O `fw_data` já vem na posição dos bytes, como a memória devolveria, e passa pela mesma montagem. A função (`load_extract`) fica no `memory_pkg`.
+- A montagem desloca a palavra por `8 * addr[2:0]`, corta pelo tamanho e estende o sinal (`LB`, `LH`, `LW`) ou completa com zeros (`LBU`, `LHU`, `LWU`); `LD` usa a palavra inteira. O `fw_resp.data` já vem na posição dos bytes, como a memória devolveria, e passa pela mesma montagem. A função (`load_extract`) fica no `memory_pkg`.
 - `lsu_resp_valid` sobe com o dado pronto. `lsu_resp` leva o dado em `result`, o `dst_tag`, o `age`, `wr_en = 1` e `exception = 0`.
 - E2 libera quando `lsu_resp_valid && lsu_resp_ready`; E1 pode ocupá-lo no mesmo ciclo.
 
@@ -546,10 +562,10 @@ Dois estágios.
 |---|---|---|---|
 | AGU (load) | `agu_valid`, `agu_ready` | entrada, saída | resposta da AGU com um load. No `core`, o `resp_ready` da AGU é o `ready` do `completion` (porta 2, exceção) E, num load, este `agu_ready` |
 | | `agu_resp`, `agu_op`, `agu_lsq_idx`, `agu_color` | entrada | endereço em `result`, `dst_tag`, `age`, exceção; tamanho e sinal; entrada no load buffer; cor |
-| Reemissão | `reissue_valid`, `reissue_ready`, `reissue_idx`, `reissue_addr`, `reissue_op`, `reissue_color`, `reissue_dst_tag`, `reissue_age` | entrada, saída | as portas `reissue_*` do load buffer |
-| Store buffer | `fw_addr`, `fw_op`, `fw_color` | saída | o load em E1 |
-| | `fw_match`, `fw_full`, `fw_data`, `fw_idx` | entrada | resposta da busca, no mesmo ciclo |
-| Load buffer | `ex_valid`, `ex_idx`, `ex_addr`, `ex_op`, `ex_color`, `ex_dst_tag`, `ex_age`, `ex_fw_match`, `ex_fw_full`, `ex_fw_idx` | saída | o load aceito neste ciclo e a resposta da busca para ele. O `ex_done` do load buffer segue a mesma regra da tabela de decisão e não volta para o `load_pipe` |
+| Reemissão | `reissue_valid`, `reissue_ready`, `reissue` (`ld_info_t`) | entrada, saída | as portas de reemissão do load buffer |
+| Store buffer | `fw_req` (`fw_req_t`) | saída | o load em E1 |
+| | `fw_resp` (`fw_resp_t`) | entrada | resposta da busca, no mesmo ciclo |
+| Load buffer | `ex_valid`, `ex` (`ld_ex_t`) | saída | o load aceito neste ciclo e a resposta da busca para ele. O `ex_done` do load buffer segue a mesma regra da tabela de decisão e não volta para o `load_pipe` |
 | Memória | `rd_valid`, `rd_ready`, `rd_addr` | saída, entrada, saída | pedido de leitura |
 | | `rd_resp_valid`, `rd_resp_data` | entrada | resposta da leitura |
 | Completion | `lsu_resp_valid`, `lsu_resp_ready`, `lsu_resp` | saída, entrada, saída | porta 3 do ROB e write-back do load |
@@ -588,12 +604,12 @@ O `core` (`rtl/core/core.sv`) instancia o `store_buffer`, o `load_buffer` e o `l
 |---|---|---|
 | Dispatch | `store_buffer`, `load_buffer` | `sb_alloc`, `lb_alloc`; de volta, `sb_free`, `sb_tail`, `lb_free`, `lb_tail` |
 | AGU, store | `store_buffer` | `st_valid` = resposta da AGU aceita, não é load e não há flush; `st_resp`, `st_data`, `st_op`, `st_idx` |
-| AGU, store sem exceção | `load_buffer` | `sx_valid`, `sx_addr`, `sx_op`, `sx_age` (checagem de violação) |
+| AGU, store sem exceção | `load_buffer` | `sx_valid`, `sx` (`st_chk_t`, montado do `agu_resp` e do `agu_op`; checagem de violação) |
 | AGU, load | `load_pipe` | `agu_valid` = resposta da AGU com load; `agu_resp`, `agu_op`, `agu_lsq_idx`, `agu_color` |
 | `load_pipe` | AGU | `resp_ready` da AGU = `!agu_is_load` ou `agu_ready` do `load_pipe` (o `completion` está sempre pronto) |
-| `load_pipe` | `store_buffer` | busca: `fw_addr`, `fw_op`, `fw_color`; resposta `fw_match`, `fw_full`, `fw_data`, `fw_idx` |
-| `load_pipe` | `load_buffer` | `ex_*`, o load aceito no ciclo e a resposta da busca |
-| `load_buffer` | `load_pipe` | `reissue_*` |
+| `load_pipe` | `store_buffer` | busca `fw_req`; resposta `fw_resp` |
+| `load_pipe` | `load_buffer` | `ex_valid`, `ex`: o load aceito no ciclo e a resposta da busca |
+| `load_buffer` | `load_pipe` | `reissue_valid`, `reissue`; de volta, `reissue_ready` |
 | `store_buffer` | `load_buffer` | `ret_valid`, `ret_idx` |
 | `load_pipe` | `completion` | `lsu_resp_valid`, `lsu_resp` (porta 3 do ROB, barramento de write-back 2) |
 | ROB | `store_buffer`, `load_buffer` | `st_commit`, `ld_commit`, `flush`; de volta, `lsu_ready` do `store_buffer` |
