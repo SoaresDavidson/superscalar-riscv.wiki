@@ -528,10 +528,10 @@ O `data_mem` de simulação usa só os bits de endereço que cabem na profundida
 
 Dois estágios.
 
-**E1: escolha e decisão** (combinacional, no ciclo em que o load chega):
+**E1: escolha e decisão** (combinacional, no ciclo em que o load chega). O load em E1 é um `ld_info_t e1` com `e1_valid`: o `reissue` inteiro, ou o load da AGU montado no mesmo formato (`agu_ld`, com `addr`, `dst_tag` e `age` do `agu_resp`). O resto de E1 lê só `e1`.
 
-1. **Fonte.** Um load reemitido pelo load buffer (`reissue_*`) ou um load novo da AGU. Com os dois, entra o mais antigo pelo `age`; o outro recebe `ready = 0` e tenta de novo no ciclo seguinte. Um load da AGU com exceção não entra no caminho: recebe `ready = 1` e é ignorado, porque a exceção vai ao ROB pela porta 2 do `completion`.
-2. **Busca no store buffer** com o endereço, o `op` e a cor do load (`fw_*`).
+1. **Fonte.** Um load reemitido pelo load buffer (`reissue`) ou um load novo da AGU. Com os dois, entra o mais antigo pelo `age`; o outro recebe `ready = 0` e tenta de novo no ciclo seguinte. Um load da AGU com exceção não entra no caminho: recebe `ready = 1` e é ignorado, porque a exceção vai ao ROB pela porta 2 do `completion`.
+2. **Busca no store buffer** com o endereço, o `op` e a cor do load (`fw_req`, tirado de `e1`).
 3. **Decisão**, pela resposta da busca:
 
    | Busca | Caminho | O load é aceito quando |
@@ -544,7 +544,18 @@ Dois estágios.
 
 `rd_valid` depende só do load em E1 e da busca, nunca de `rd_ready`.
 
-**E2: espera e resposta.** Um registrador com `op`, `addr[2:0]`, `dst_tag`, `age`, o bit de forwarding e o dado (do forwarding ou guardado da memória).
+**E2: espera e resposta.** Um registrador `e2_t e2`, struct local do `load_pipe`:
+
+| Campo | Conteúdo |
+|---|---|
+| `valid` | há um load em E2 |
+| `have` | o dado já está em `data` (forwarding, ou resposta da memória guardada) |
+| `data` | palavra de 64 bits com os bytes na posição |
+| `op` | operação do load (`AGU_LB` ... `AGU_LD`) |
+| `off` | `addr[2:0]`, o byte do load dentro da palavra |
+| `dst_tag`, `age` | vão para o `lsu_resp` |
+
+No aceite, E2 recebe a struct inteira de uma vez: `have = fw_resp.full`, `data = fw_resp.data` e o resto de `e1`. O reset e o flush zeram só `valid` e `have`.
 
 - O dado chega por `rd_resp_valid` (memória) ou já está lá (forwarding). Uma resposta da memória que chega com `lsu_resp_ready = 0` fica guardada no registrador.
 - A montagem desloca a palavra por `8 * addr[2:0]`, corta pelo tamanho e estende o sinal (`LB`, `LH`, `LW`) ou completa com zeros (`LBU`, `LHU`, `LWU`); `LD` usa a palavra inteira. O `fw_resp.data` já vem na posição dos bytes, como a memória devolveria, e passa pela mesma montagem. A função (`load_extract`) fica no `memory_pkg`.
