@@ -470,12 +470,14 @@ O load buffer não lê a memória nem devolve o dado. Ele recebe o resultado de 
 | | `ex_done` | saída | o load termina neste ciclo: sem store mais antigo que se sobreponha (lê a memória) ou com um que o cobre inteiro (forwarding). A entrada passa a *finished* |
 | | | | com cobertura parcial (`ex.fw.match && !ex.fw.full`), `ex_done = 0`: a entrada passa a *esperando*, com `ex.fw.idx` como o store que a bloqueia |
 | Store que saiu | `ret_valid`, `ret_idx` | entrada | do store buffer. Toda entrada *esperando* por `ret_idx` fica pronta para reemissão. Um load que decide esperar no mesmo ciclo em que o seu store sai já fica pronto |
-| Reemissão | `reissue_valid`, `reissue_ready` | saída, entrada | o load pronto mais antigo (pelo `age`) é oferecido; com `reissue_ready = 1` ele volta a *reservada* até executar de novo pela porta de execução |
+| Reemissão | `reissue_valid`, `reissue_ready` | saída, entrada | o load pronto mais antigo (pela ordem de reserva, com a matriz de idade descrita abaixo da tabela) é oferecido; com `reissue_ready = 1` ele volta a *reservada* até executar de novo pela porta de execução |
 | | `reissue` (`ld_info_t`) | saída | o que o load precisa para executar de novo |
 | Execução do store | `sx_valid`, `sx` (`st_chk_t`) | entrada | a AGU executou um store (sem exceção) neste ciclo: `addr`, `op` e `age` dele |
 | Violação | `viol_valid`, `viol_age` | saída | combinacional. Algum load *finished* mais novo que o store (pelo `age`) se sobrepõe a ele, ou o load que termina neste mesmo ciclo pela porta de execução. `viol_age` é a idade do store, para o ROB marcar a entrada dele |
 | ROB | `ld_commit[W]` | entrada | o `head` avança pelo número de bits altos; as entradas voltam a *livre* |
 | Controle | `flush` | entrada | todas as entradas sem commit voltam a *livre* (`tail` = `head`, depois do `ld_commit` do mesmo ciclo) |
+
+A escolha do load reemitido usa uma matriz de idade, como a de Sassone et al., [*Matrix Scheduler Reloaded*](https://www.eecg.utoronto.ca/~moshovos/ACA07/lecturenotes/2007_SASSONE_ISCA.pdf) (ISCA 2007, seção 3.1 e fig. 7). Para cada par de entradas, um bit diz qual delas foi reservada primeiro. As reservas seguem a ordem de programa, então a entrada reservada primeiro guarda o load mais antigo e a seleção não lê o `age`. Uma entrada reservada fica mais nova que todas as já ocupadas; entre as reservadas no mesmo ciclo, a do slot menor é a mais antiga. Vence a entrada pronta mais antiga que todas as outras prontas, sem comparador de idade, e o `ld_info_t` dela sai por um mux AND-OR. Como `older[i][j] = !older[j][i]`, o bloco guarda só os N·(N-1)/2 bits com `i < j` (`ent_older`), enquanto o artigo guarda a matriz inteira. A matriz de dependência do wakeup, em que o bit `[i][j]` diz que a instrução i espera um resultado da j, é outra estrutura; no load buffer, o wakeup usa o índice do store que bloqueia cada entrada *esperando*.
 
 Uma entrada *esperando* ou *reservada* não entra na checagem de violação: o load ainda não leu nada, e quando ler vai encontrar o store na busca. No `core`, a porta `viol_*` vai ao `retire_team`.
 
