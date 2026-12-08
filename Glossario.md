@@ -131,9 +131,9 @@ Um sinal costuma ter a forma `<grupo>_<campo>`: o prefixo diz a que porta ou eve
 | `lsu_` | a interface do Memory com o resto do núcleo (*Load/Store Unit*) | `lsu_resp`, `lsu_ready` |
 | `lsq_` | índice numa das filas (*Load/Store Queue*): store buffer ou load buffer | `lsq_idx_t`, `agu_lsq_idx` |
 | `agu_` | saída da AGU (uma só, para loads e stores) | `agu_resp`, `agu_store_data`, `agu_op` |
-| `ent_` | array com um elemento por entrada: `ent_x[i]` é o campo `x` da entrada `i` | `ent_state`, `ent_addr`, `ent_st_blocking_idx` |
-| `e1_` | o load no estágio E1 do `load_pipe`: o reemitido ou o da AGU, o que o `pick_reissue` escolheu | `e1_addr`, `e1_age` |
-| `e2_` | registrador do estágio E2 do `load_pipe` | `e2_valid`, `e2_data` |
+| `ent` / `ent_` | `ent[i]` é a entrada `i` de um buffer, um struct (`sb_ent_t`, `lb_ent_t`); um array `ent_x` é uma visão calculada a partir dele, um elemento por entrada | `ent[i].state`, `ent[i].ld`, `ent_mask`, `ent_viol` |
+| `e1` | o load no estágio E1 do `load_pipe`, um `ld_info_t`: o reemitido ou o da AGU, o que o `pick_reissue` escolheu | `e1.addr`, `e1_valid` |
+| `e2` | registrador do estágio E2 do `load_pipe`, um `e2_t` | `e2.valid`, `e2.data` |
 
 Atenção a `rd_`: no Memory é a porta de leitura da memória; em `rd_tag`/`rd_data` do `core` são as portas de leitura do PRF; e `rd` sozinho é o registrador de destino da instrução RISC-V.
 
