@@ -177,8 +177,7 @@ Atenção a `rd_`: no Memory é a porta de leitura da memória; em `rd_tag`/`rd_
 | **RTL** | Register Transfer Level: o código SystemVerilog sintetizável (`rtl/`). |
 | **TB** | Testbench: código que gera estímulos e confere o resultado (`tb/`). |
 | **DUT** | Device Under Test: o módulo sendo testado. |
-| **Icarus** (`iverilog`) | Simulador usado em `make test`. |
-| **Verilator** | Usado em `make lint`. |
+| **Verilator** | Simulador e lint. `make test` compila cada testbench num binário (`--binary --timing`), `make lint` checa o RTL com `-Wall`. O CI usa a imagem `verilator/verilator:v5.054`. Simula dois estados: sem `x`, um registrador sem reset começa em 0. |
 | **Lint** | Checagem estática de erros e avisos no código, sem simular. |
 | **PnR** | Place and Route: posicionamento e roteamento físico (`make librelane`, com LibreLane). |
 | **Spike** | Simulador de referência da ISA RISC-V, candidato a modelo de referência (decisão 13, em aberto). |
