@@ -108,6 +108,7 @@ head                                                       tail
 
 - As entradas *completed* ficam sempre no começo, perto do `head`, porque o commit é em ordem. A fronteira entre *completed* e o resto pode ser um ponteiro.
 - Depois vêm *finished* e *reservada* misturadas, porque a execução é fora de ordem. Essa diferença precisa de um bit por entrada (endereço e dado prontos).
+- Endereço, dado e tamanho ficam guardados na forma que a busca e a escrita na memória usam: o número da palavra de 64 bits (`dw`), a máscara dos bytes gravados (`mask`) e o dado já deslocado para esses bytes (`lane`). A AGU calcula os três uma vez, ao preencher a entrada, e assim o buffer tem um deslocador e um decodificador de máscara na porta de escrita, não um por entrada.
 
 **Ponteiros:**
 
